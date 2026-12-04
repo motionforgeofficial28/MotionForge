@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="description" content="MotionForge — turn HTML motion into video, with a real music track and precise audio controls.">
+  <title>MotionForge — HTML to MP4 Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="MotionForge home">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span>motion<span class="brand-light">forge</span></span>
+      </a>
+      <div class="topbar-right">
+        <span class="local-pill"><i></i> LOCAL WORKSPACE</span>
+        <a class="github-link" href="https://github.com/" target="_blank" rel="noreferrer">GitHub <span>↗</span></a>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">HTML MOTION / VIDEO EXPORT</p>
+          <h1>Make the web<br><em>move.</em></h1>
+          <p class="intro-copy">Bring HTML, CSS and JavaScript to life. Capture your composition, add a music track, shape the mix, and export a video.</p>
+        </div>
+        <div class="intro-note"><span class="note-line"></span><span>YOUR CODE STAYS IN<br>YOUR BROWSER</span></div>
+      </section>
+
+      <section class="workspace">
+        <div class="panel editor-panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="step">01</span><div><strong>Source</strong><small>HTML / CSS / JS</small></div></div>
+            <div class="head-actions">
+              <button class="text-button" id="loadExample">Load example</button>
+              <label class="file-button" for="htmlFile">Import .html</label>
+              <input id="htmlFile" type="file" accept=".html,.htm,text/html" hidden>
+            </div>
+          </div>
+          <div class="editor-wrap">
+            <div class="editor-label"><span class="live-dot"></span> index.html <span class="editor-lang">HTML</span></div>
+            <textarea id="htmlSource" spellcheck="false" aria-label="HTML source editor"></textarea>
+          </div>
+          <div class="editor-foot"><span id="sourceStatus">Ready to preview</span><span>TIP: use CSS keyframes for motion</span></div>
+        </div>
+
+        <div class="panel preview-panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="step">02</span><div><strong>Preview</strong><small>Live composition</small></div></div>
+            <div class="head-actions">
+              <button class="icon-button" id="refreshPreview" title="Refresh preview">↻</button>
+              <button class="primary-small" id="openPreview">Open clean preview ↗</button>
+            </div>
+          </div>
+          <div class="preview-stage">
+            <iframe id="previewFrame" title="HTML preview" sandbox="allow-scripts allow-same-origin"></iframe>
+            <div class="preview-overlay"><span class="live-dot"></span> LIVE PREVIEW</div>
+          </div>
+          <div class="preview-foot"><span>Preview is isolated from the editor</span><span id="previewSize">960 × 540</span></div>
+        </div>
+      </section>
+
+      <section class="panel export-panel">
+        <div class="panel-head">
+          <div class="panel-title"><span class="step">03</span><div><strong>Export setup</strong><small>Video and soundtrack</small></div></div>
+          <span class="format-chip">MP4 · H.264 · AAC</span>
+        </div>
+        <div class="settings-grid">
+          <div class="setting-block">
+            <label for="duration">Duration <b id="durationValue">15 sec</b></label>
+            <input id="duration" type="range" min="3" max="120" value="15">
+            <div class="range-ends"><span>3 sec</span><span>120 sec</span></div>
+          </div>
+          <div class="setting-block">
+            <label for="resolution">Resolution</label>
+            <select id="resolution">
+              <option value="1920x1080">1920 × 1080 · Landscape</option>
+              <option value="1080x1920">1080 × 1920 · Portrait</option>
+              <option value="1080x1080">1080 × 1080 · Square</option>
+              <option value="1280x720">1280 × 720 · HD</option>
+            </select>
+          </div>
+          <div class="setting-block">
+            <label for="fps">Frame rate</label>
+            <select id="fps"><option>30</option><option selected>60</option><option>24</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="music-section">
+          <div class="music-heading">
+            <div><p class="eyebrow">SOUNDTRACK</p><h2>Give it a soundtrack.</h2><p>Music is treated as a full audio track, not just a background toggle.</p></div>
+            <label class="upload-music" for="musicFile"><span>＋</span> Add music</label>
+            <input id="musicFile" type="file" accept="audio/*" hidden>
+          </div>
+          <div class="track-row" id="trackRow">
+            <div class="track-art">♫</div>
+            <div class="track-info"><strong id="trackName">No track selected</strong><span id="trackMeta">Add an audio file to build your soundtrack</span></div>
+            <button id="removeMusic" class="remove-track" title="Remove track" disabled>×</button>
+          </div>
+          <div class="audio-controls">
+            <div class="setting-block">
+              <label for="volume">Track volume <b id="volumeValue">80%</b></label>
+              <input id="volume" type="range" min="0" max="150" value="80">
+            </div>
+            <div class="setting-block">
+              <label for="fadeIn">Fade in <b id="fadeInValue">1.0 s</b></label>
+              <input id="fadeIn" type="range" min="0" max="10" step="0.5" value="1">
+            </div>
+            <div class="setting-block">
+              <label for="fadeOut">Fade out <b id="fadeOutValue">2.0 s</b></label>
+              <input id="fadeOut" type="range" min="0" max="10" step="0.5" value="2">
+            </div>
+          </div>
+          <p class="audio-hint">The selected music plays from the start of the render. If it is shorter than the video, it will end naturally; if longer, it will be trimmed to the video duration.</p>
+        </div>
+
+        <div class="render-area">
+          <div class="render-copy"><strong>Ready when you are.</strong><span id="renderStatus">Open the clean preview, then start recording.</span></div>
+          <button id="renderButton" class="render-button"><span class="render-icon">▶</span> RECORD & EXPORT MP4</button>
+        </div>
+        <div class="progress-wrap" id="progressWrap" hidden>
+          <div class="progress-label"><span id="progressLabel">Preparing…</span><span id="progressPercent">0%</span></div>
+          <div class="progress-track"><div id="progressBar"></div></div>
+        </div>
+      </section>
+
+      <section class="workflow-note">
+        <div class="workflow-icon">i</div>
+        <p><strong>How capture works:</strong> MotionForge opens your HTML in a clean tab. When you export, choose that tab in the browser's screen-share picker and enable tab audio only if you need it. MotionForge mixes your uploaded music separately. Keep the preview tab visible and don't switch away during capture.</p>
+      </section>
+    </main>
+    <footer><span>MotionForge <span class="footer-muted">— HTML to MP4 Studio</span></span><span>Built for the browser. Your files stay local.</span></footer>
+  </div>
+  <audio id="musicAudio" preload="auto"></audio>
+  <script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
