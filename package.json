@@ -1,0 +1,25 @@
+{
+  "name": "motionforge",
+  "version": "1.0.0",
+  "description": "MotionForge is a browser-based HTML-to-video studio. It previews HTML/CSS/JS, captures a clean preview tab, mixes an uploaded music track with volume and fade controls, then converts the recording to MP4 in the browser.",
+  "main": "app.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/motionforgeofficial28/MotionForge.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/motionforgeofficial28/MotionForge/issues"
+  },
+  "homepage": "https://github.com/motionforgeofficial28/MotionForge#readme",
+  "dependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "@ffmpeg/ffmpeg": "0.12.10"
+  }
+}
