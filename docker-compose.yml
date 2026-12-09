@@ -1,0 +1,61 @@
+services:
+  motionforge-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: motionforge-api
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      RUN_WORKER: "false"
+      RENDER_DIR: /app/web/renders_temp
+      DATA_DIR: /app/data
+    ports:
+      # Keep the API on loopback. Tailscale Funnel proxies to this local port.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./web/renders_temp:/app/web/renders_temp
+      - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  motionforge-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: motionforge-worker
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "server.worker"]
+    env_file:
+      - .env
+    environment:
+      RUN_WORKER: "true"
+      RENDER_DIR: /app/web/renders_temp
+      DATA_DIR: /app/data
+    # The untrusted HTML browser has no route to the LAN, host gateway, or internet.
+    network_mode: none
+    volumes:
+      - ./web/renders_temp:/app/web/renders_temp
+      - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=1024m,mode=1777
+    shm_size: "512mb"
+    mem_limit: 5g
+    cpus: 2.0
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

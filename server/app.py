@@ -1,0 +1,501 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import time
+import uuid
+import math
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Literal
+
+import httpx
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+from pydantic import BaseModel, Field, ValidationError
+
+from .renderer import render_video
+
+ROOT = Path(__file__).resolve().parent.parent
+RENDER_ROOT = Path(os.getenv("RENDER_DIR", str(ROOT / "web" / "renders_temp"))).resolve()
+DATA_ROOT = Path(os.getenv("DATA_DIR", str(ROOT / "data"))).resolve()
+DB_PATH = DATA_ROOT / "motionforge.sqlite3"
+MAX_HTML_BYTES = int(os.getenv("MAX_HTML_BYTES", "524288"))
+MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(30 * 1024 * 1024)))
+MAX_DURATION_SECONDS = int(os.getenv("MAX_DURATION_SECONDS", "120"))
+MAX_TOTAL_FRAMES = int(os.getenv("MAX_TOTAL_FRAMES", "3600"))
+MAX_QUEUE_SIZE = int(os.getenv("MAX_QUEUE_SIZE", "12"))
+MAX_JOBS_PER_IP_HOUR = int(os.getenv("MAX_JOBS_PER_IP_HOUR", "12"))
+REQUIRE_TURNSTILE = os.getenv("REQUIRE_TURNSTILE", "true").lower() == "true"
+RUN_WORKER = os.getenv("RUN_WORKER", "true").lower() == "true"
+TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
+TURNSTILE_ALLOWED_HOSTNAMES = {
+    item.strip().lower() for item in os.getenv("TURNSTILE_ALLOWED_HOSTNAMES", "").split(",") if item.strip()
+}
+ALLOWED_ORIGINS = {
+    item.strip().rstrip("/") for item in os.getenv(
+        "ALLOWED_ORIGINS",
+        "https://motionforgeofficial28.github.io,http://localhost:5500,http://127.0.0.1:5500",
+    ).split(",") if item.strip()
+}
+
+RESOLUTIONS = {"480", "720", "1080", "1440", "2160"}
+FPS_OPTIONS = set(range(15, 121))
+
+
+class RenderSettings(BaseModel):
+    orientation: Literal["landscape", "portrait"] = "landscape"
+    resolution: str = "1080"
+    fps: int = 30
+    duration: float = Field(default=10, gt=0)
+    use_audio_duration: bool = False
+    video_fade_in: float = Field(default=0, ge=0)
+    video_fade_out: float = Field(default=0, ge=0)
+    audio_volume: int = Field(default=100, ge=0, le=100)
+    audio_fade_in: float = Field(default=0, ge=0)
+    audio_fade_out: float = Field(default=0, ge=0)
+
+
+MAX_REQUEST_BYTES = MAX_HTML_BYTES + MAX_AUDIO_BYTES + (2 * 1024 * 1024)
+
+
+class RequestBodyTooLarge(Exception):
+    pass
+
+
+class RequestSizeLimitMiddleware:
+    """Hard cap multipart request bodies before Starlette parses uploaded files."""
+    def __init__(self, app: ASGIApp, max_bytes: int):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http" or scope.get("path") != "/api/jobs" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        raw_length = headers.get(b"content-length")
+        if raw_length:
+            try:
+                if int(raw_length) > self.max_bytes:
+                    response = JSONResponse({"detail": "Total upload size exceeds the server limit."}, status_code=413)
+                    await response(scope, receive, send)
+                    return
+            except ValueError:
+                pass
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise RequestBodyTooLarge()
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except RequestBodyTooLarge:
+            response = JSONResponse({"detail": "Total upload size exceeds the server limit."}, status_code=413)
+            await response(scope, receive, send)
+
+
+app = FastAPI(title="MotionForge Render API", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(RequestSizeLimitMiddleware, max_bytes=MAX_REQUEST_BYTES)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(ALLOWED_ORIGINS),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Turnstile-Token"],
+    max_age=600,
+)
+
+_ip_submissions: dict[str, deque[float]] = defaultdict(deque)
+_worker_task: asyncio.Task | None = None
+
+
+def db() -> sqlite3.Connection:
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_PATH, timeout=30)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    return connection
+
+
+def init_db() -> None:
+    RENDER_ROOT.mkdir(parents=True, exist_ok=True)
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    with db() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                started_at REAL,
+                finished_at REAL,
+                expires_at REAL,
+                progress REAL NOT NULL DEFAULT 0,
+                message TEXT NOT NULL DEFAULT '',
+                settings_json TEXT NOT NULL,
+                html_path TEXT NOT NULL,
+                audio_path TEXT,
+                output_path TEXT,
+                error TEXT,
+                client_ip TEXT
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_expiry ON jobs(expires_at)")
+        # If the container stopped mid-render, re-queue that durable job on restart.
+        connection.execute("UPDATE jobs SET status = 'queued', progress = 0, message = 'Render dilanjutkan setelah server aktif' WHERE status = 'rendering'")
+
+
+def job_dir(job_id: str) -> Path:
+    return RENDER_ROOT / job_id
+
+
+def remove_job_files(job_id: str) -> None:
+    shutil.rmtree(job_dir(job_id), ignore_errors=True)
+
+
+def cleanup_expired() -> None:
+    now = time.time()
+    with db() as connection:
+        rows = connection.execute(
+            "SELECT id FROM jobs WHERE expires_at IS NOT NULL AND expires_at <= ? AND status IN ('done','failed')",
+            (now,),
+        ).fetchall()
+        for row in rows:
+            remove_job_files(row["id"])
+            connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
+
+
+def set_progress(job_id: str, value: float, message: str) -> None:
+    with db() as connection:
+        connection.execute(
+            "UPDATE jobs SET progress = ?, message = ? WHERE id = ? AND status = 'rendering'",
+            (max(0, min(100, value)), message[:180], job_id),
+        )
+
+
+def claim_next_job():
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return None
+        connection.execute(
+            "UPDATE jobs SET status = 'rendering', started_at = ?, progress = 1, message = 'Menyiapkan render' WHERE id = ?",
+            (time.time(), row["id"]),
+        )
+        connection.commit()
+        return dict(row)
+
+
+def finish_job(job_id: str, status: str, message: str, error: str | None = None) -> None:
+    now = time.time()
+    expiry = now + 86400 if status in {"done", "failed"} else None
+    with db() as connection:
+        connection.execute(
+            "UPDATE jobs SET status = ?, progress = ?, message = ?, error = ?, finished_at = ?, expires_at = ? WHERE id = ?",
+            (status, 100 if status == "done" else 0, message[:180], error, now, expiry, job_id),
+        )
+
+
+def ffprobe_duration(audio_path: Path) -> float:
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=20,
+    )
+    if result.returncode != 0:
+        raise ValueError("File soundtrack tidak bisa dibaca sebagai audio yang valid.")
+    try:
+        duration = float(result.stdout.strip())
+    except ValueError as exc:
+        raise ValueError("Durasi soundtrack tidak bisa dibaca.") from exc
+    if not (0 < duration <= 7200):
+        raise ValueError("Durasi soundtrack tidak valid atau melebihi 2 jam.")
+    return duration
+
+
+async def verify_turnstile(token: str | None, remote_ip: str | None) -> None:
+    if not REQUIRE_TURNSTILE:
+        return
+    if not TURNSTILE_SECRET_KEY:
+        raise HTTPException(status_code=503, detail="Turnstile belum dikonfigurasi di server.")
+    if not token:
+        raise HTTPException(status_code=403, detail="Verifikasi anti-bot diperlukan sebelum render.")
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.post(
+                "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                data={"secret": TURNSTILE_SECRET_KEY, "response": token, "remoteip": remote_ip or ""},
+            )
+            result = response.json()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Layanan verifikasi sedang tidak dapat dihubungi.") from exc
+    if not result.get("success"):
+        raise HTTPException(status_code=403, detail="Verifikasi anti-bot gagal. Silakan coba lagi.")
+    hostname = str(result.get("hostname", "")).lower()
+    if TURNSTILE_ALLOWED_HOSTNAMES and hostname not in TURNSTILE_ALLOWED_HOSTNAMES:
+        raise HTTPException(status_code=403, detail="Host verifikasi tidak diizinkan.")
+
+
+def verify_origin(request: Request) -> None:
+    origin = request.headers.get("origin", "").rstrip("/")
+    if not origin or origin not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Origin website tidak diizinkan.")
+
+
+def enforce_submission_rate(ip: str) -> None:
+    now = time.time()
+    timestamps = _ip_submissions[ip]
+    while timestamps and timestamps[0] < now - 3600:
+        timestamps.popleft()
+    if len(timestamps) >= MAX_JOBS_PER_IP_HOUR:
+        raise HTTPException(status_code=429, detail="Batas pengiriman render per jam tercapai. Coba lagi nanti.")
+    timestamps.append(now)
+
+
+def public_job(row: sqlite3.Row | dict) -> dict:
+    with db() as connection:
+        position = 0
+        if row["status"] == "queued":
+            position = connection.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND created_at <= ?",
+                (row["created_at"],),
+            ).fetchone()[0]
+    payload = {
+        "id": row["id"],
+        "status": row["status"],
+        "progress": row["progress"],
+        "message": row["message"],
+        "queue_position": position,
+        "created_at": row["created_at"],
+        "expires_at": row["expires_at"],
+    }
+    if row["status"] == "done":
+        output = Path(row["output_path"]) if row["output_path"] else None
+        payload["file_size"] = output.stat().st_size if output and output.exists() else None
+        payload["download_url"] = f"/api/jobs/{row['id']}/download"
+    if row["status"] == "failed":
+        payload["error"] = row["error"] or "Render gagal."
+    return payload
+
+
+def render_claimed_job(job: dict) -> None:
+    job_id = job["id"]
+    folder = job_dir(job_id)
+    html_path = Path(job["html_path"])
+    audio_path = Path(job["audio_path"]) if job["audio_path"] else None
+    output_path = folder / "motionforge.mp4"
+    try:
+        settings = json.loads(job["settings_json"])
+        render_video(
+            html_path=html_path,
+            audio_path=audio_path,
+            output_path=output_path,
+            settings=settings,
+            progress=lambda value, message: set_progress(job_id, value, message),
+        )
+        if audio_path:
+            audio_path.unlink(missing_ok=True)
+        html_path.unlink(missing_ok=True)
+        with db() as connection:
+            connection.execute("UPDATE jobs SET output_path = ? WHERE id = ?", (str(output_path), job_id))
+        finish_job(job_id, "done", "MP4 siap diunduh")
+    except Exception as exc:
+        remove_job_files(job_id)
+        finish_job(job_id, "failed", "Render gagal", str(exc)[:1200])
+
+
+async def worker_loop() -> None:
+    last_cleanup = 0.0
+    while True:
+        if time.time() - last_cleanup > 60:
+            await asyncio.to_thread(cleanup_expired)
+            last_cleanup = time.time()
+        job = await asyncio.to_thread(claim_next_job)
+        if job:
+            await asyncio.to_thread(render_claimed_job, job)
+        else:
+            await asyncio.sleep(0.7)
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    global _worker_task
+    init_db()
+    if RUN_WORKER:
+        _worker_task = asyncio.create_task(worker_loop())
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    global _worker_task
+    if _worker_task:
+        _worker_task.cancel()
+        try:
+            await _worker_task
+        except asyncio.CancelledError:
+            pass
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "service": "MotionForge Render API"}
+
+
+@app.get("/api/config")
+async def config():
+    return {
+        "turnstile_required": REQUIRE_TURNSTILE,
+        "turnstile_site_key": os.getenv("TURNSTILE_SITE_KEY", ""),
+        "max_duration_seconds": MAX_DURATION_SECONDS,
+        "max_total_frames": MAX_TOTAL_FRAMES,
+        "max_html_bytes": MAX_HTML_BYTES,
+        "max_audio_bytes": MAX_AUDIO_BYTES,
+        "max_queue_size": MAX_QUEUE_SIZE,
+        "supported_resolutions": [480, 720, 1080, 1440, 2160],
+        "supported_fps": sorted(FPS_OPTIONS),
+    }
+
+
+@app.get("/api/queue")
+async def queue_status():
+    with db() as connection:
+        queued = connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0]
+        rendering = connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'rendering'").fetchone()[0]
+    return {"queued": queued, "rendering": rendering, "worker_count": 1}
+
+
+@app.post("/api/jobs")
+async def create_job(
+    request: Request,
+    html: str = Form(...),
+    settings: str = Form(...),
+    soundtrack: UploadFile | None = File(default=None),
+    turnstile_token: str | None = Form(default=None),
+):
+    verify_origin(request)
+    remote_ip = request.client.host if request.client else "unknown"
+    await verify_turnstile(turnstile_token, remote_ip)
+    enforce_submission_rate(remote_ip)
+
+    if not html.strip():
+        raise HTTPException(status_code=422, detail="Blok HTML masih kosong.")
+    if len(html.encode("utf-8")) > MAX_HTML_BYTES:
+        raise HTTPException(status_code=413, detail=f"HTML terlalu besar. Maksimum {MAX_HTML_BYTES // 1024} KB.")
+    try:
+        parsed = RenderSettings.model_validate_json(settings)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Pengaturan render tidak valid.") from exc
+    if parsed.resolution not in RESOLUTIONS:
+        raise HTTPException(status_code=422, detail="Resolusi tidak didukung.")
+    if parsed.fps not in FPS_OPTIONS:
+        raise HTTPException(status_code=422, detail="Framerate tidak didukung.")
+
+    job_id = uuid.uuid4().hex
+    folder = job_dir(job_id)
+    folder.mkdir(parents=True, exist_ok=False)
+    html_path = folder / "source.html"
+    html_path.write_text(html, encoding="utf-8")
+    audio_path: Path | None = None
+    try:
+        if soundtrack and soundtrack.filename:
+            if Path(soundtrack.filename).suffix.lower() != ".mp3":
+                raise HTTPException(status_code=415, detail="Soundtrack harus berupa file MP3.")
+            audio_path = folder / "soundtrack.mp3"
+            size = 0
+            with audio_path.open("wb") as target:
+                while True:
+                    chunk = await soundtrack.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > MAX_AUDIO_BYTES:
+                        raise HTTPException(status_code=413, detail=f"MP3 terlalu besar. Maksimum {MAX_AUDIO_BYTES // (1024 * 1024)} MB.")
+                    target.write(chunk)
+            await soundtrack.close()
+            if size < 64:
+                raise HTTPException(status_code=415, detail="File MP3 kosong atau tidak valid.")
+            actual_audio_duration = await asyncio.to_thread(ffprobe_duration, audio_path)
+            if parsed.use_audio_duration:
+                parsed.duration = actual_audio_duration
+        elif parsed.use_audio_duration:
+            raise HTTPException(status_code=422, detail="Upload soundtrack dulu untuk mengikuti durasinya.")
+
+        if parsed.duration > MAX_DURATION_SECONDS:
+            raise HTTPException(status_code=422, detail=f"Durasi maksimum server saat ini {MAX_DURATION_SECONDS} detik.")
+        if math.ceil(parsed.duration * parsed.fps) > MAX_TOTAL_FRAMES:
+            max_seconds = MAX_TOTAL_FRAMES / parsed.fps
+            raise HTTPException(status_code=422, detail=f"Kombinasi durasi dan FPS terlalu berat. Maksimum {max_seconds:.1f} detik pada {parsed.fps} FPS untuk server ini.")
+        if parsed.video_fade_in + parsed.video_fade_out > parsed.duration:
+            raise HTTPException(status_code=422, detail="Total durasi fade video tidak boleh melebihi durasi video.")
+        if parsed.audio_fade_in + parsed.audio_fade_out > parsed.duration:
+            raise HTTPException(status_code=422, detail="Total durasi fade soundtrack tidak boleh melebihi durasi video.")
+
+        with db() as connection:
+            queued = connection.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','rendering')").fetchone()[0]
+            if queued >= MAX_QUEUE_SIZE:
+                raise HTTPException(status_code=429, detail="Antrean sedang penuh. Coba lagi beberapa saat.")
+            now = time.time()
+            connection.execute(
+                """INSERT INTO jobs (id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(), str(html_path), str(audio_path) if audio_path else None, remote_ip),
+            )
+    except Exception:
+        remove_job_files(job_id)
+        raise
+
+    with db() as connection:
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return JSONResponse(public_job(row), status_code=202)
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str):
+    with db() as connection:
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+    return public_job(row)
+
+
+def delete_downloaded_job(job_id: str) -> None:
+    remove_job_files(job_id)
+    with db() as connection:
+        connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+
+
+@app.get("/api/jobs/{job_id}/download")
+async def download_job(job_id: str, background_tasks: BackgroundTasks):
+    with db() as connection:
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not row or row["status"] != "done" or not row["output_path"]:
+        raise HTTPException(status_code=409, detail="MP4 belum siap atau sudah diunduh.")
+    output_path = Path(row["output_path"])
+    if not output_path.exists():
+        raise HTTPException(status_code=404, detail="File MP4 sudah tidak tersedia.")
+    background_tasks.add_task(delete_downloaded_job, job_id)
+    return FileResponse(
+        output_path,
+        media_type="video/mp4",
+        filename=f"MotionForge-{job_id[:8]}.mp4",
+        background=background_tasks,
+    )

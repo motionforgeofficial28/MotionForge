@@ -1,0 +1,13 @@
+.env
+.env.*.local
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+data/*
+!data/.gitkeep
+web/renders_temp/*
+!web/renders_temp/.gitkeep
+.DS_Store
+Thumbs.db
+logs/

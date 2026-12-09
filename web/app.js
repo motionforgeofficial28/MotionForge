@@ -1,0 +1,716 @@
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+  const apiBase = (window.MOTIONFORGE_CONFIG?.API_BASE_URL || '').replace(/\/$/, '');
+  const exampleHtml = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; }
+  body {
+    display: grid; place-items: center; overflow: hidden;
+    color: #f5f7fb; font-family: Inter, Arial, sans-serif;
+    background: radial-gradient(circle at 50% 42%, #283e52 0, #121e2c 48%, #0b111a 100%);
+  }
+  .scene { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
+  .orbit { position: absolute; width: min(55vw, 440px); aspect-ratio: 1; border: 1px solid rgba(183,212,233,.18); border-radius: 50%; animation: rotate 12s linear infinite; }
+  .orbit:before { content: ''; position: absolute; width: 13px; height: 13px; left: 11%; top: 19%; border-radius: 50%; background: #b7ef7b; box-shadow: 0 0 24px #b7ef7b; }
+  .core { width: min(29vw, 220px); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #b9f17d, #6f9e79 66%, #426e74); color: #142318; font-size: clamp(22px, 4vw, 42px); font-weight: 800; letter-spacing: -3px; box-shadow: 0 0 80px rgba(169,239,103,.2), inset 0 2px 12px rgba(255,255,255,.32); animation: breathe 3.5s ease-in-out infinite; }
+  .copy { position: absolute; bottom: 11%; text-align: center; }
+  .copy small { display: block; color: #a5b8c9; font-size: 10px; letter-spacing: 3px; margin-bottom: 9px; }
+  .copy strong { font-size: clamp(18px, 3vw, 29px); letter-spacing: -1px; }
+  @keyframes rotate { to { transform: rotate(360deg); } }
+  @keyframes breathe { 0%,100% { transform: scale(.94); } 50% { transform: scale(1.04); } }
+</style>
+</head>
+<body>
+  <main class="scene">
+    <div class="orbit"></div>
+    <div class="core">MF.</div>
+    <div class="copy"><small>MOTION / DESIGN / FRAME</small><strong>Make every frame matter.</strong></div>
+  </main>
+</body>
+</html>`;
+
+  function readStorage(key, fallback) {
+    try { return window.localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; }
+  }
+  function writeStorage(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (_) { /* Storage can be unavailable in private/opaque contexts. */ }
+  }
+  function removeStorage(key) {
+    try { window.localStorage.removeItem(key); } catch (_) { /* Storage is optional. */ }
+  }
+
+  const translations = {
+    en: {
+      connecting: 'Connecting', connected: 'Render server online', disconnected: 'Server unavailable',
+      workspaceLabel: 'HTML MOTION WORKSPACE', headline: 'Bring your HTML to life.',
+      intro: 'Build in the browser, preview the motion, then render a downloadable MP4.',
+      localRender: 'Home-server rendering', noInstall: 'No desktop app required',
+      codeTitle: 'HTML source', codeSubtitle: 'Paste a complete HTML document or a fragment.',
+      loadExample: 'Load example', editorHint: 'HTML · CSS · JavaScript', clientSideEditor: 'Lightweight browser editor',
+      previewTitle: 'Preview', previewSubtitle: 'Check timing and layout before rendering.', landscape: 'Landscape', portrait: 'Portrait',
+      previewEmptyTitle: 'Your canvas is ready', previewEmptyCopy: 'Add HTML, then press Start preview.', updatingPreview: 'Updating preview…',
+      reducedPreview: 'Live preview · browser resolution', start: 'Start', stop: 'Stop', restart: 'Restart', refreshPreview: 'Refresh preview',
+      renderSettings: 'Render settings', renderSettingsSubtitle: 'Define your MP4 output.', orientation: 'Orientation', outputFrame: 'OUTPUT FRAME',
+      resolution: 'Resolution', frameRate: 'Frame rate', duration: 'Duration', seconds: 'SECONDS', followAudio: 'Follow soundtrack',
+      durationHint: 'Choose a duration between 1 and 120 seconds.', soundtrack: 'Soundtrack', optional: 'OPTIONAL', uploadMp3: 'Upload MP3 file',
+      uploadHint: 'MP3 only · maximum 30 MB', browse: 'Browse', volume: 'Volume', audioFadeIn: 'Audio fade in', audioFadeOut: 'Audio fade out',
+      videoFade: 'Video fade', fadeAnimation: 'ANIMATION', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
+      renderNote: 'Rendered on your configured home server.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed one at a time.',
+      queueEmpty: 'No active render jobs.', singleWorker: 'Single render worker', autoCleanup: 'Files expire after 24 hours',
+      securityNotice: 'For safety, external network requests inside submitted HTML are blocked during server rendering. Embed assets directly in your HTML.',
+      footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
+      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', failed: 'Render failed', downloaded: 'Downloaded · removed from server',
+      queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
+      emptyCode: 'Add your HTML code first.', badApi: 'Set API_BASE_URL in web/config.js to your Tailscale Funnel URL.',
+      uploadFirst: 'Upload an MP3 soundtrack first.', fileTooLarge: 'The MP3 exceeds the 30 MB upload limit.',
+      onlyMp3: 'Please choose an MP3 file.', previewError: 'Could not update the preview.',
+      renderSubmitted: 'Your render has been added to the queue.', renderFailed: 'Could not submit this render.',
+      serverConfigMissing: 'The server is online, but the public API URL is not configured.',
+      antiBotMissing: 'Anti-bot verification is required. Configure the public and secret Turnstile keys.',
+      needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 120 seconds.',
+      fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the server frame limit.',
+      refreshPage: 'Refresh the page to submit another job after downloading.',
+      mp4Ready: 'Your MP4 is ready. Download it within 24 hours.',
+      renderWaiting: 'Waiting for the render worker…', previewStopped: 'Preview paused',
+      fileReadError: 'The soundtrack file could not be read.',
+    },
+    id: {
+      connecting: 'Menghubungkan', connected: 'Server render aktif', disconnected: 'Server tidak tersedia',
+      workspaceLabel: 'RUANG KERJA HTML MOTION', headline: 'Hidupkan HTML lu.',
+      intro: 'Tulis di browser, cek animasinya, lalu render menjadi MP4 yang bisa diunduh.',
+      localRender: 'Render di home server', noInstall: 'Tanpa aplikasi desktop',
+      codeTitle: 'Source HTML', codeSubtitle: 'Tempel dokumen HTML lengkap atau potongan kode.',
+      loadExample: 'Muat contoh', editorHint: 'HTML · CSS · JavaScript', clientSideEditor: 'Editor browser yang ringan',
+      previewTitle: 'Preview', previewSubtitle: 'Periksa timing dan layout sebelum render.', landscape: 'Landscape', portrait: 'Potrait',
+      previewEmptyTitle: 'Canvas siap digunakan', previewEmptyCopy: 'Masukkan HTML, lalu tekan Mulai preview.', updatingPreview: 'Memperbarui preview…',
+      reducedPreview: 'Preview langsung · resolusi browser', start: 'Mulai', stop: 'Stop', restart: 'Ulangi', refreshPreview: 'Refresh preview',
+      renderSettings: 'Pengaturan render', renderSettingsSubtitle: 'Atur hasil akhir MP4.', orientation: 'Orientasi', outputFrame: 'FRAME OUTPUT',
+      resolution: 'Resolusi', frameRate: 'Frame rate', duration: 'Durasi', seconds: 'DETIK', followAudio: 'Ikuti soundtrack',
+      durationHint: 'Atur durasi antara 1 sampai 120 detik.', soundtrack: 'Soundtrack', optional: 'OPSIONAL', uploadMp3: 'Upload file MP3',
+      uploadHint: 'Hanya MP3 · maksimum 30 MB', browse: 'Pilih file', volume: 'Volume', audioFadeIn: 'Fade in audio', audioFadeOut: 'Fade out audio',
+      videoFade: 'Fade video', fadeAnimation: 'ANIMASI', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
+      renderNote: 'Diproses di home server yang lu konfigurasi.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses satu per satu.',
+      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Satu worker render', autoCleanup: 'File dihapus setelah 24 jam',
+      securityNotice: 'Demi keamanan, request jaringan eksternal dari HTML akan diblokir saat render di server. Sematkan aset langsung di HTML.',
+      footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
+      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', failed: 'Render gagal', downloaded: 'Terunduh · dihapus dari server',
+      queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
+      emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Atur API_BASE_URL di web/config.js ke URL Tailscale Funnel lu.',
+      uploadFirst: 'Upload soundtrack MP3 terlebih dahulu.', fileTooLarge: 'File MP3 melebihi batas upload 30 MB.',
+      onlyMp3: 'Pilih file berformat MP3.', previewError: 'Preview gagal diperbarui.',
+      renderSubmitted: 'Render berhasil dimasukkan ke antrean.', renderFailed: 'Render gagal dikirim.',
+      serverConfigMissing: 'Server aktif, tetapi URL API publik belum dikonfigurasi.',
+      antiBotMissing: 'Verifikasi anti-bot wajib aktif. Atur public key dan secret key Turnstile.',
+      needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 120 detik.',
+      fadeRange: 'Total durasi fade tidak boleh melebihi durasi video.',
+      frameLimit: 'Kombinasi FPS dan durasi melewati batas frame server.',
+      refreshPage: 'Refresh halaman untuk mengirim job lain setelah download.',
+      mp4Ready: 'MP4 sudah siap. Download dalam waktu 24 jam.',
+      renderWaiting: 'Menunggu worker render…', previewStopped: 'Preview dijeda',
+      fileReadError: 'File soundtrack tidak bisa dibaca.',
+    }
+  };
+
+  let language = readStorage('motionforge-language', 'id');
+  let selectedAudio = null;
+  let audioObjectUrl = null;
+  let audioDuration = null;
+  let useAudioDuration = false;
+  let previewReady = false;
+  let previewPlaying = false;
+  let previewAnimationFrame = null;
+  let previewElapsed = 0;
+  let previewLastTick = 0;
+  let previewStartTime = 0;
+  let previewAspect = 'landscape';
+  let renderOrientation = 'landscape';
+  let turnstileToken = '';
+  let turnstileWidgetId = null;
+  let serverConfig = null;
+  function readTrackedJobs() {
+    let ids = [];
+    try {
+      const parsed = JSON.parse(readStorage('motionforge-job-ids', '[]'));
+      if (Array.isArray(parsed)) ids = parsed.filter((id) => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id));
+    } catch (_) { ids = []; }
+    const legacyId = readStorage('motionforge-current-job', '');
+    if (legacyId && /^[a-f0-9]{32}$/i.test(legacyId) && !ids.includes(legacyId)) ids.push(legacyId);
+    return [...new Set(ids)];
+  }
+  let trackedJobIds = readTrackedJobs();
+  let currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
+  let cachedJobs = [];
+  const notifiedJobStates = new Set();
+  let toastTimer = null;
+  let pollTimer = null;
+
+  const t = (key) => translations[language]?.[key] || translations.en[key] || key;
+  const formatBytes = (bytes) => {
+    if (!Number.isFinite(bytes)) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+  const showToast = (message, error = false) => {
+    const toast = $('#toast');
+    toast.textContent = message;
+    toast.classList.toggle('error', error);
+    toast.classList.add('visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('visible'), 3400);
+  };
+  const setServerStatus = (kind, text) => {
+    $('#serverDot').className = `status-dot ${kind}`;
+    $('#serverStatus').textContent = text;
+  };
+  const apiUrl = (path) => `${apiBase}${path}`;
+  const apiRequest = async (path, options = {}) => {
+    const response = await fetch(apiUrl(path), options);
+    const contentType = response.headers.get('content-type') || '';
+    const payload = contentType.includes('application/json') ? await response.json() : null;
+    if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
+    return payload;
+  };
+
+  function applyLanguage() {
+    document.documentElement.lang = language === 'id' ? 'id' : 'en';
+    $('#languageSelect').value = language;
+    $$('[data-i18n]').forEach((element) => {
+      const key = element.dataset.i18n;
+      if (translations[language][key]) element.textContent = translations[language][key];
+    });
+    updateLineCounter();
+    renderQueueCards(cachedJobs);
+  }
+
+  function updateLineCounter() {
+    const code = $('#htmlCode').value;
+    const count = code ? code.split('\n').length : 1;
+    $('#lineGutter').textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
+    $('#lineCount').textContent = `${count} ${count === 1 ? t('line') : t('lines')}`;
+    $('#codeSize').textContent = formatBytes(new TextEncoder().encode(code).length);
+    $('#dirtyMark').classList.toggle('visible', $('#htmlCode').dataset.saved !== code);
+    const gutter = $('#lineGutter');
+    gutter.scrollTop = $('#htmlCode').scrollTop;
+  }
+
+  function wrappedPreviewDocument(source) {
+    const controller = `<script>
+      (() => {
+        const setMotion = (action) => {
+          document.getAnimations({subtree:true}).forEach((animation) => {
+            try { action === 'play' ? animation.play() : animation.pause(); } catch (_) {}
+          });
+        };
+        addEventListener('message', (event) => {
+          if (event.source !== parent || !event.data || event.data.motionforge !== true) return;
+          if (event.data.action === 'play') setMotion('play');
+          if (event.data.action === 'pause') setMotion('pause');
+        });
+        addEventListener('load', () => setMotion('pause'));
+        setTimeout(() => setMotion('pause'), 0);
+      })();
+    <\/script>`;
+    const style = '<style>html,body{width:100%;height:100%;margin:0;overflow:hidden}body{min-width:0;min-height:0}</style>';
+    if (/<\/body\s*>/i.test(source)) {
+      return source.replace(/<\/body\s*>/i, `${style}${controller}</body>`);
+    }
+    return `${source}\n${style}${controller}`;
+  }
+
+  function sendPreviewCommand(action) {
+    if (previewReady && $('#previewFrame').contentWindow) {
+      $('#previewFrame').contentWindow.postMessage({ motionforge: true, action }, '*');
+    }
+  }
+
+  function stopPreview(preserveTime = true) {
+    previewPlaying = false;
+    if (previewAnimationFrame) cancelAnimationFrame(previewAnimationFrame);
+    previewAnimationFrame = null;
+    if ($('#previewAudio').src) $('#previewAudio').pause();
+    sendPreviewCommand('pause');
+    $('#previewPlayBtn').disabled = false;
+    $('#previewStopBtn').disabled = true;
+    if (!preserveTime) previewElapsed = 0;
+    updatePreviewClock(previewElapsed);
+  }
+
+  function updatePreviewClock(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    $('#previewClock').textContent = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function refreshPreview() {
+    const code = $('#htmlCode').value.trim();
+    if (!code) {
+      showToast(t('emptyCode'), true);
+      return Promise.resolve(false);
+    }
+    stopPreview(false);
+    previewReady = false;
+    $('#previewLoading').hidden = false;
+    $('#previewPlaceholder').hidden = true;
+    const frame = $('#previewFrame');
+    frame.hidden = false;
+    if (selectedAudio && $('#previewAudio').src) {
+      try { $('#previewAudio').currentTime = 0; } catch (_) {}
+    }
+    return new Promise((resolve) => {
+      frame.onload = () => {
+        previewReady = true;
+        $('#previewLoading').hidden = true;
+        sendPreviewCommand('pause');
+        $('#htmlCode').dataset.saved = $('#htmlCode').value;
+        updateLineCounter();
+        resolve(true);
+      };
+      frame.srcdoc = wrappedPreviewDocument(code);
+    });
+  }
+
+  function previewTick(now) {
+    if (!previewPlaying) return;
+    if (!previewLastTick) previewLastTick = now;
+    previewElapsed += Math.max(0, (now - previewLastTick) / 1000);
+    const elapsed = previewElapsed;
+    const audio = $('#previewAudio');
+    previewLastTick = now;
+    const targetDuration = Math.max(1, Number($('#durationInput').value) || 10);
+    const fadeIn = Math.max(0, Number($('#audioFadeIn').value) || 0);
+    const fadeOut = Math.max(0, Number($('#audioFadeOut').value) || 0);
+    if (selectedAudio && audio.src) {
+      const base = Number($('#volumeRange').value) / 100;
+      const inFactor = fadeIn > 0 ? Math.min(1, elapsed / fadeIn) : 1;
+      const outStart = Math.max(0, targetDuration - fadeOut);
+      const outFactor = fadeOut > 0 && elapsed >= outStart ? Math.max(0, (targetDuration - elapsed) / fadeOut) : 1;
+      audio.volume = Math.max(0, Math.min(1, base * inFactor * outFactor));
+    }
+    updatePreviewClock(elapsed);
+    if (elapsed >= targetDuration) {
+      stopPreview(false);
+      return;
+    }
+    previewAnimationFrame = requestAnimationFrame(previewTick);
+  }
+
+  async function startPreview() {
+    if (previewPlaying) return;
+    if (!previewReady || $('#previewFrame').hidden) {
+      const loaded = await refreshPreview();
+      if (!loaded) return;
+    }
+    previewPlaying = true;
+    previewLastTick = 0;
+    $('#previewPlayBtn').disabled = true;
+    $('#previewStopBtn').disabled = false;
+    sendPreviewCommand('play');
+    if (selectedAudio && audioObjectUrl) {
+      const audio = $('#previewAudio');
+      audio.loop = true;
+      audio.volume = Number($('#volumeRange').value) / 100;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        audio.currentTime = previewElapsed % audio.duration;
+      }
+      try {
+        await audio.play();
+      } catch (_) {
+        showToast(t('fileReadError'), true);
+        stopPreview();
+        return;
+      }
+    }
+    previewAnimationFrame = requestAnimationFrame(previewTick);
+  }
+
+  async function restartPreview() {
+    stopPreview(false);
+    const loaded = await refreshPreview();
+    if (!loaded) return;
+    if (selectedAudio && audioObjectUrl) $('#previewAudio').currentTime = 0;
+    updatePreviewClock(0);
+    await startPreview();
+  }
+
+  function setPreviewAspect(aspect) {
+    previewAspect = aspect;
+    $('#previewStage').classList.toggle('portrait', aspect === 'portrait');
+    $('#previewStage').classList.toggle('landscape', aspect === 'landscape');
+    $$('[data-preview-aspect]').forEach((button) => {
+      const active = button.dataset.previewAspect === aspect;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function setRenderOrientation(orientation) {
+    renderOrientation = orientation;
+    $$('[data-orientation]').forEach((button) => {
+      const active = button.dataset.orientation === orientation;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function setAudioFile(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.mp3')) {
+      showToast(t('onlyMp3'), true);
+      $('#soundtrackInput').value = '';
+      return;
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      showToast(t('fileTooLarge'), true);
+      $('#soundtrackInput').value = '';
+      return;
+    }
+    selectedAudio = file;
+    audioDuration = null;
+    useAudioDuration = false;
+    if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
+    audioObjectUrl = URL.createObjectURL(file);
+    const audio = $('#previewAudio');
+    audio.pause();
+    audio.src = audioObjectUrl;
+    audio.load();
+    audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration)) {
+        audioDuration = audio.duration;
+        $('#followAudioBtn').disabled = false;
+      }
+    };
+    $('#audioFileName').textContent = file.name;
+    $('#audioFileSize').textContent = formatBytes(file.size);
+    $('#audioFileRow').hidden = false;
+    $('#uploadZone').hidden = true;
+    $('#audioControls').hidden = false;
+    $('#followAudioBtn').disabled = true;
+    updateLineCounter();
+  }
+
+  function removeAudio() {
+    stopPreview();
+    selectedAudio = null;
+    audioDuration = null;
+    useAudioDuration = false;
+    $('#soundtrackInput').value = '';
+    $('#previewAudio').pause();
+    $('#previewAudio').removeAttribute('src');
+    $('#previewAudio').load();
+    if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
+    audioObjectUrl = null;
+    $('#audioFileRow').hidden = true;
+    $('#uploadZone').hidden = false;
+    $('#audioControls').hidden = true;
+    $('#followAudioBtn').disabled = true;
+    $('#followAudioBtn').classList.remove('selected');
+  }
+
+  function followSoundtrackDuration() {
+    if (!selectedAudio || !audioDuration) {
+      showToast(t('uploadFirst'), true);
+      return;
+    }
+    useAudioDuration = true;
+    $('#durationInput').value = audioDuration.toFixed(1);
+    $('#followAudioBtn').classList.add('selected');
+    $('#followAudioBtn').innerHTML = '<span>✓</span><span>' + (language === 'id' ? 'Mengikuti audio' : 'Following audio') + '</span>';
+    validateSettings(false);
+  }
+
+  function validateSettings(showMessage = true) {
+    const duration = Number($('#durationInput').value);
+    const fps = Number($('#fpsSelect').value);
+    const maxDuration = serverConfig?.max_duration_seconds || 120;
+    const maxFrames = serverConfig?.max_total_frames || 3600;
+    const videoFadeIn = Math.max(0, Number($('#videoFadeIn').value) || 0);
+    const videoFadeOut = Math.max(0, Number($('#videoFadeOut').value) || 0);
+    const audioFadeIn = Math.max(0, Number($('#audioFadeIn').value) || 0);
+    const audioFadeOut = Math.max(0, Number($('#audioFadeOut').value) || 0);
+    let message = '';
+    if (!(duration >= 1 && duration <= maxDuration)) message = t('durationRange').replace('120', String(maxDuration));
+    else if (Math.ceil(duration * fps) > maxFrames) message = t('frameLimit');
+    else if (videoFadeIn + videoFadeOut > duration || audioFadeIn + audioFadeOut > duration) message = t('fadeRange');
+    $('#durationHint').textContent = message || t('durationHint').replace('120', String(maxDuration));
+    $('#durationHint').classList.toggle('validation-error', Boolean(message));
+    if (showMessage && message) showToast(message, true);
+    return !message;
+  }
+
+  function persistTrackedJobs() {
+    writeStorage('motionforge-job-ids', JSON.stringify(trackedJobIds));
+    if (currentJobId) writeStorage('motionforge-current-job', currentJobId);
+    else removeStorage('motionforge-current-job');
+  }
+
+  function renderQueueCards(jobs = []) {
+    const body = $('#queueBody');
+    cachedJobs = jobs;
+    if (!jobs.length) {
+      body.innerHTML = `<div class="queue-empty"><span class="queue-empty-icon">≋</span><span>${t('queueEmpty')}</span></div>`;
+      return;
+    }
+    body.innerHTML = jobs.map((job) => {
+      const statusText = t(job.status);
+      const statusClass = job.status === 'failed' ? 'failed' : '';
+      let meta = job.message || t('renderWaiting');
+      if (job.status === 'queued') meta = `${t('queuePosition')}: ${job.queue_position || 1}`;
+      if (job.status === 'rendering') meta = `${Math.round(Number(job.progress) || 0)}% · ${job.message || t('renderProgress')}`;
+      if (job.status === 'done') meta = t('mp4Ready');
+      const progress = Number(job.progress) || 0;
+      const error = job.status === 'failed' ? `<div class="job-error">${escapeHtml(job.error || t('renderFailed'))}</div>` : '';
+      const download = job.status === 'done'
+        ? `<button class="download-button" type="button" data-download-id="${escapeHtml(job.id)}">↓ &nbsp; ${t('downloadMp4')}</button>`
+        : '';
+      return `<div class="job-card">
+        <div class="job-card-top"><span class="job-name">MotionForge-${escapeHtml(String(job.id).slice(0, 8))}.mp4</span><span class="job-status ${statusClass}">${escapeHtml(statusText)}</span></div>
+        <div class="job-meta">${escapeHtml(meta)}</div>
+        <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, progress))}%"></div></div>
+        ${error}${download}</div>`;
+    }).join('');
+    body.querySelectorAll('[data-download-id]').forEach((button) => {
+      button.addEventListener('click', () => downloadJob(button.dataset.downloadId, button));
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  async function refreshQueueCount() {
+    if (!apiBase || apiBase.includes('REPLACE-WITH')) return;
+    try {
+      const queue = await apiRequest('/api/queue');
+      $('#queueCount').textContent = String((queue.queued || 0) + (queue.rendering || 0));
+    } catch (_) { /* Keep the last known queue count visible. */ }
+  }
+
+  async function pollTrackedJobs() {
+    if (!trackedJobIds.length || !apiBase || apiBase.includes('REPLACE-WITH')) {
+      renderQueueCards([]);
+      await refreshQueueCount();
+      return;
+    }
+    const results = await Promise.all(trackedJobIds.map(async (id) => {
+      try {
+        const job = await apiRequest(`/api/jobs/${encodeURIComponent(id)}`);
+        if (job.status === 'done' || job.status === 'failed') {
+          const notificationKey = `${id}:${job.status}`;
+          if (!notifiedJobStates.has(notificationKey)) {
+            notifiedJobStates.add(notificationKey);
+            showToast(job.status === 'done' ? t('mp4Ready') : (job.error || t('renderFailed')), job.status === 'failed');
+          }
+        }
+        return { id, job };
+      } catch (error) {
+        if (error.message.includes('404')) return { id, gone: true };
+        return { id, error: true };
+      }
+    }));
+    const goneIds = new Set(results.filter((item) => item.gone).map((item) => item.id));
+    trackedJobIds = trackedJobIds.filter((id) => !goneIds.has(id));
+    currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
+    persistTrackedJobs();
+    const validJobs = results.filter((item) => item.job).map((item) => item.job);
+    renderQueueCards(validJobs);
+    await refreshQueueCount();
+  }
+
+  async function downloadJob(jobId, button = null) {
+    if (!jobId) return;
+    if (button) button.disabled = true;
+    const url = apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`);
+    window.location.assign(url);
+    showToast(language === 'id' ? 'Download dimulai. File akan dihapus dari server setelah terkirim.' : 'Download started. The server removes the file after transfer.');
+    setTimeout(() => pollTrackedJobs(), 4500);
+  }
+
+  async function submitRender() {
+    if (!apiBase || apiBase.includes('REPLACE-WITH')) {
+      showToast(t('badApi'), true);
+      return;
+    }
+    const html = $('#htmlCode').value.trim();
+    if (!html) {
+      showToast(t('emptyCode'), true);
+      return;
+    }
+    if (!validateSettings(true)) return;
+    if (serverConfig?.turnstile_required && !turnstileToken) {
+      showToast(t('needTurnstile'), true);
+      $('#turnstileContainer').hidden = false;
+      return;
+    }
+
+    const duration = Number($('#durationInput').value);
+    const settings = {
+      orientation: renderOrientation,
+      resolution: $('#resolutionSelect').value,
+      fps: Number($('#fpsSelect').value),
+      duration,
+      use_audio_duration: useAudioDuration,
+      video_fade_in: Math.max(0, Number($('#videoFadeIn').value) || 0),
+      video_fade_out: Math.max(0, Number($('#videoFadeOut').value) || 0),
+      audio_volume: Number($('#volumeRange').value),
+      audio_fade_in: Math.max(0, Number($('#audioFadeIn').value) || 0),
+      audio_fade_out: Math.max(0, Number($('#audioFadeOut').value) || 0),
+    };
+    const form = new FormData();
+    form.append('html', html);
+    form.append('settings', JSON.stringify(settings));
+    if (selectedAudio) form.append('soundtrack', selectedAudio, selectedAudio.name);
+    if (turnstileToken) form.append('turnstile_token', turnstileToken);
+    $('#renderBtn').disabled = true;
+    $('#renderBtn').innerHTML = '<span class="spinner"></span><span>' + (language === 'id' ? 'Mengirim job…' : 'Submitting job…') + '</span>';
+    try {
+      const job = await apiRequest('/api/jobs', { method: 'POST', body: form });
+      currentJobId = job.id;
+      if (!trackedJobIds.includes(job.id)) trackedJobIds.push(job.id);
+      persistTrackedJobs();
+      cachedJobs = [...cachedJobs, job];
+      renderQueueCards(cachedJobs);
+      showToast(t('renderSubmitted'));
+      if (window.turnstile && turnstileWidgetId !== null) {
+        window.turnstile.reset(turnstileWidgetId);
+        turnstileToken = '';
+      }
+      await refreshQueueCount();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollTrackedJobs, 2200);
+    } catch (error) {
+      showToast(`${t('renderFailed')}: ${error.message}`, true);
+      if (window.turnstile && turnstileWidgetId !== null) {
+        window.turnstile.reset(turnstileWidgetId);
+        turnstileToken = '';
+      }
+    } finally {
+      $('#renderBtn').disabled = false;
+      $('#renderBtn').innerHTML = '<span class="render-button-mark">◈</span><span data-i18n="renderMp4">' + t('renderMp4') + '</span><span class="render-arrow">→</span>';
+    }
+  }
+
+  function loadTurnstile(siteKey) {
+    if (!siteKey || !serverConfig?.turnstile_required) return;
+    $('#turnstileContainer').hidden = false;
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=motionForgeTurnstileReady&render=explicit';
+    script.async = true;
+    script.defer = true;
+    window.motionForgeTurnstileReady = () => {
+      turnstileWidgetId = window.turnstile.render('#turnstileContainer', {
+        sitekey: siteKey,
+        theme: 'dark',
+        callback: (token) => { turnstileToken = token; },
+        'expired-callback': () => { turnstileToken = ''; },
+        'error-callback': () => { turnstileToken = ''; showToast(t('antiBotMissing'), true); },
+      });
+    };
+    document.head.appendChild(script);
+  }
+
+  async function connectServer() {
+    if (!apiBase || apiBase.includes('REPLACE-WITH')) {
+      setServerStatus('offline', t('disconnected'));
+      $('#renderBtn').disabled = false;
+      return;
+    }
+    try {
+      const [health, config] = await Promise.all([apiRequest('/api/health'), apiRequest('/api/config')]);
+      if (!health.ok) throw new Error('API unhealthy');
+      serverConfig = config;
+      setServerStatus('online', t('connected'));
+      $('#durationInput').max = String(config.max_duration_seconds || 120);
+      if (config.turnstile_required) {
+        if (config.turnstile_site_key) loadTurnstile(config.turnstile_site_key);
+        else showToast(t('antiBotMissing'), true);
+      }
+      if (trackedJobIds.length) {
+        await pollTrackedJobs();
+        pollTimer = setInterval(pollTrackedJobs, 2500);
+      }
+      setInterval(refreshQueueCount, 5000);
+    } catch (error) {
+      setServerStatus('offline', t('disconnected'));
+      $('#renderBtn').disabled = false;
+    }
+  }
+
+  // Interface events
+  $('#languageSelect').addEventListener('change', (event) => {
+    language = event.target.value;
+    writeStorage('motionforge-language', language);
+    applyLanguage();
+  });
+  $('#htmlCode').addEventListener('input', updateLineCounter);
+  $('#htmlCode').addEventListener('scroll', () => { $('#lineGutter').scrollTop = $('#htmlCode').scrollTop; });
+  $('#htmlCode').addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    const editor = event.currentTarget;
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    editor.setRangeText('  ', start, end, 'end');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  $('#loadExampleBtn').addEventListener('click', () => {
+    $('#htmlCode').value = exampleHtml;
+    updateLineCounter();
+    refreshPreview();
+  });
+  $('#clearCodeBtn').addEventListener('click', () => {
+    $('#htmlCode').value = '';
+    $('#htmlCode').dataset.saved = '';
+    stopPreview(false);
+    $('#previewFrame').hidden = true;
+    $('#previewPlaceholder').hidden = false;
+    updateLineCounter();
+  });
+  $('#refreshPreviewBtn').addEventListener('click', refreshPreview);
+  $('#previewPlayBtn').addEventListener('click', startPreview);
+  $('#previewStopBtn').addEventListener('click', () => stopPreview(true));
+  $('#previewRestartBtn').addEventListener('click', restartPreview);
+  $$('[data-preview-aspect]').forEach((button) => button.addEventListener('click', () => setPreviewAspect(button.dataset.previewAspect)));
+  $$('[data-orientation]').forEach((button) => button.addEventListener('click', () => setRenderOrientation(button.dataset.orientation)));
+  $('#soundtrackInput').addEventListener('change', (event) => setAudioFile(event.target.files?.[0]));
+  $('#removeAudioBtn').addEventListener('click', removeAudio);
+  $('#followAudioBtn').addEventListener('click', followSoundtrackDuration);
+  $('#durationInput').addEventListener('input', () => {
+    useAudioDuration = false;
+    $('#followAudioBtn').classList.remove('selected');
+    $('#followAudioBtn').innerHTML = '<span>↗</span><span>' + t('followAudio') + '</span>';
+    validateSettings(false);
+  });
+  ['fpsSelect','videoFadeIn','videoFadeOut','audioFadeIn','audioFadeOut'].forEach((id) => $('#' + id).addEventListener('input', () => validateSettings(false)));
+  $('#volumeRange').addEventListener('input', (event) => {
+    $('#volumeValue').value = `${event.target.value}%`;
+    $('#previewAudio').volume = Number(event.target.value) / 100;
+  });
+  $('#renderBtn').addEventListener('click', submitRender);
+  $('#uploadZone').addEventListener('dragover', (event) => { event.preventDefault(); $('#uploadZone').classList.add('dragover'); });
+  $('#uploadZone').addEventListener('dragleave', () => $('#uploadZone').classList.remove('dragover'));
+  $('#uploadZone').addEventListener('drop', (event) => {
+    event.preventDefault();
+    $('#uploadZone').classList.remove('dragover');
+    setAudioFile(event.dataTransfer.files?.[0]);
+  });
+
+  $('#yearNow').textContent = new Date().getFullYear();
+  $('#fpsSelect').innerHTML = Array.from({ length: 106 }, (_, index) => {
+    const fps = index + 15;
+    return `<option value="${fps}">${fps} FPS</option>`;
+  }).join('');
+  $('#fpsSelect').value = '30';
+  $('#htmlCode').value = exampleHtml;
+  $('#htmlCode').dataset.saved = exampleHtml;
+  updateLineCounter();
+  applyLanguage();
+  setPreviewAspect(previewAspect);
+  setRenderOrientation(renderOrientation);
+  connectServer();
+})();

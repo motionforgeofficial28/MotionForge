@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import math
+import os
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+RESOLUTIONS = {
+    "480": (854, 480),
+    "720": (1280, 720),
+    "1080": (1920, 1080),
+    "1440": (2560, 1440),
+    "2160": (3840, 2160),
+}
+
+
+def _run_ffmpeg(command: list[str], error_label: str) -> None:
+    result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        tail = (result.stderr or "")[-1800:]
+        raise RuntimeError(f"{error_label}. FFmpeg: {tail}")
+
+
+def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
+    filters: list[str] = []
+    if fade_in > 0:
+        filters.append(f"fade=t=in:st=0:d={fade_in:.3f}")
+    if fade_out > 0:
+        filters.append(f"fade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}")
+    return ",".join(filters)
+
+
+def render_video(
+    *,
+    html_path: Path,
+    audio_path: Path | None,
+    output_path: Path,
+    settings: dict,
+    progress: Callable[[float, str], None],
+) -> None:
+    resolution = str(settings["resolution"])
+    width, height = RESOLUTIONS[resolution]
+    if settings["orientation"] == "portrait":
+        width, height = height, width
+
+    fps = int(settings["fps"])
+    duration = float(settings["duration"])
+    frame_count = math.ceil(duration * fps)
+    fade_in = float(settings.get("video_fade_in", 0))
+    fade_out = float(settings.get("video_fade_out", 0))
+    audio_fade_in = float(settings.get("audio_fade_in", 0))
+    audio_fade_out = float(settings.get("audio_fade_out", 0))
+    volume = float(settings.get("audio_volume", 100)) / 100.0
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    base_video = output_path.with_name(output_path.stem + ".silent.mp4")
+    ffmpeg_error_file = tempfile.TemporaryFile()
+    ffmpeg_command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(fps), "-i", "pipe:0",
+        "-frames:v", str(frame_count), "-an", "-c:v", "libx264", "-preset", "ultrafast",
+        "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "2", "-movflags", "+faststart",
+        str(base_video),
+    ]
+
+    progress(3, "Menyiapkan browser render")
+    try:
+        with sync_playwright() as playwright:
+            browser_options = {"headless": True, "args": ["--disable-dev-shm-usage"]}
+            local_chromium = os.getenv("CHROMIUM_EXECUTABLE_PATH", "").strip()
+            if local_chromium:
+                browser_options["executable_path"] = local_chromium
+            browser = playwright.chromium.launch(**browser_options)
+            context = browser.new_context(
+                viewport={"width": width, "height": height},
+                device_scale_factor=1,
+                service_workers="block",
+            )
+
+            def block_network(route):
+                url = route.request.url.lower()
+                if url.startswith(("http://", "https://", "ws://", "wss://", "file://")):
+                    route.abort("blockedbyclient")
+                else:
+                    route.continue_()
+
+            context.route("**/*", block_network)
+            page = context.new_page()
+            page.set_default_timeout(10000)
+            page.set_default_navigation_timeout(25000)
+            page.on("dialog", lambda dialog: dialog.dismiss())
+            source_html = html_path.read_text(encoding="utf-8")
+            try:
+                page.set_content(source_html, wait_until="domcontentloaded", timeout=25000)
+            except PlaywrightTimeoutError:
+                raise RuntimeError("HTML tidak selesai dimuat dalam 25 detik.")
+
+            page.add_style_tag(content="""
+                html, body { width: 100% !important; height: 100% !important; margin: 0 !important; }
+                body { overflow: hidden !important; }
+                *, *::before, *::after { box-sizing: border-box; }
+            """)
+            page.wait_for_timeout(250)
+            page.evaluate("""() => {
+                document.getAnimations({subtree: true}).forEach(animation => {
+                    try { animation.pause(); animation.currentTime = 0; } catch (_) {}
+                });
+            }""")
+            progress(7, "Browser siap · mengambil frame")
+
+            ffmpeg = subprocess.Popen(
+                ffmpeg_command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=ffmpeg_error_file,
+                bufsize=0,
+            )
+            try:
+                assert ffmpeg.stdin is not None
+                for frame_index in range(frame_count):
+                    timestamp_ms = (frame_index / fps) * 1000.0
+                    page.evaluate("""(timestamp) => {
+                        document.getAnimations({subtree: true}).forEach(animation => {
+                            try { animation.currentTime = timestamp; } catch (_) {}
+                        });
+                    }""", timestamp_ms)
+                    frame = page.screenshot(type="jpeg", quality=88, animations="allow", timeout=12000)
+                    ffmpeg.stdin.write(frame)
+                    if frame_index % max(1, fps // 2) == 0 or frame_index == frame_count - 1:
+                        fraction = (frame_index + 1) / frame_count
+                        progress(8 + fraction * 78, f"Merender frame {frame_index + 1:,}/{frame_count:,}")
+                ffmpeg.stdin.close()
+                return_code = ffmpeg.wait(timeout=max(180, int(duration * 35)))
+                if return_code != 0:
+                    ffmpeg_error_file.seek(0)
+                    detail = ffmpeg_error_file.read().decode("utf-8", "replace")[-1800:]
+                    raise RuntimeError(f"Gagal menyusun frame menjadi video: {detail}")
+            except Exception:
+                if ffmpeg.poll() is None:
+                    ffmpeg.kill()
+                    ffmpeg.wait()
+                raise
+            finally:
+                page.close()
+                context.close()
+                browser.close()
+
+        progress(88, "Menerapkan fade dan soundtrack")
+        vf = _video_filters(duration, fade_in, fade_out)
+        if audio_path and audio_path.exists():
+            audio_chain = [f"volume={volume:.3f}"]
+            if audio_fade_in > 0:
+                audio_chain.append(f"afade=t=in:st=0:d={audio_fade_in:.3f}")
+            if audio_fade_out > 0:
+                audio_chain.append(
+                    f"afade=t=out:st={max(0.0, duration - audio_fade_out):.3f}:d={audio_fade_out:.3f}"
+                )
+            audio_chain.extend([f"atrim=duration={duration:.3f}", "asetpts=PTS-STARTPTS"])
+            video_chain = f"[0:v]{vf}[v]" if vf else "[0:v]null[v]"
+            filter_complex = f"{video_chain};[1:a]{','.join(audio_chain)}[a]"
+            final_command = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(base_video), "-stream_loop", "-1", "-i", str(audio_path),
+                "-filter_complex", filter_complex,
+                "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-threads", "2", "-movflags", "+faststart",
+                str(output_path),
+            ]
+        else:
+            final_command = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(base_video),
+            ]
+            if vf:
+                final_command.extend(["-vf", vf])
+            final_command.extend([
+                "-t", f"{duration:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "19", "-pix_fmt", "yuv420p", "-threads", "2", "-movflags", "+faststart",
+                str(output_path),
+            ])
+
+        _run_ffmpeg(final_command, "Gagal membuat MP4 final")
+        progress(98, "Memeriksa hasil MP4")
+        if not output_path.exists() or output_path.stat().st_size < 1024:
+            raise RuntimeError("File MP4 hasil render tidak valid atau terlalu kecil.")
+        progress(100, "Render selesai")
+    finally:
+        ffmpeg_error_file.close()
+        try:
+            base_video.unlink(missing_ok=True)
+        except OSError:
+            pass
