@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+import select
 import subprocess
 import tempfile
 import time
@@ -43,6 +44,25 @@ def _run_ffmpeg(
             raise RuntimeError(f"{error_label}. FFmpeg: {tail}")
 
 
+def _write_pipe_cancellable(pipe, data: bytes, cancel_check: Callable[[], None] | None) -> None:
+    """Write a frame without allowing a full FFmpeg pipe to hide cancellation."""
+    if cancel_check is None:
+        pipe.write(data)
+        return
+    descriptor = pipe.fileno()
+    os.set_blocking(descriptor, False)
+    remaining = memoryview(data)
+    while remaining:
+        cancel_check()
+        try:
+            written = os.write(descriptor, remaining)
+            if written <= 0:
+                raise BrokenPipeError("FFmpeg closed its input pipe.")
+            remaining = remaining[written:]
+        except BlockingIOError:
+            select.select([], [descriptor], [], 0.2)
+
+
 def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
     filters: list[str] = []
     if fade_in > 0:
@@ -59,6 +79,7 @@ def render_video(
     output_path: Path,
     settings: dict,
     progress: Callable[[float, str], None],
+    cancel_check: Callable[[], None] | None = None,
 ) -> None:
     resolution = str(settings["resolution"])
     width, height = RESOLUTIONS[resolution]
@@ -85,6 +106,8 @@ def render_video(
         str(base_video),
     ]
 
+    if cancel_check:
+        cancel_check()
     progress(3, "Menyiapkan browser render")
     try:
         with sync_playwright() as playwright:
@@ -115,7 +138,11 @@ def render_video(
             try:
                 page.set_content(source_html, wait_until="domcontentloaded", timeout=25000)
             except PlaywrightTimeoutError:
+                if cancel_check:
+                    cancel_check()
                 raise RuntimeError("HTML tidak selesai dimuat dalam 25 detik.")
+            if cancel_check:
+                cancel_check()
 
             page.add_style_tag(content="""
                 html, body { width: 100% !important; height: 100% !important; margin: 0 !important; }
@@ -123,6 +150,8 @@ def render_video(
                 *, *::before, *::after { box-sizing: border-box; }
             """)
             page.wait_for_timeout(250)
+            if cancel_check:
+                cancel_check()
             page.evaluate("""() => {
                 document.getAnimations({subtree: true}).forEach(animation => {
                     try { animation.pause(); animation.currentTime = 0; } catch (_) {}
@@ -140,14 +169,21 @@ def render_video(
             try:
                 assert ffmpeg.stdin is not None
                 for frame_index in range(frame_count):
+                    if cancel_check:
+                        cancel_check()
                     timestamp_ms = (frame_index / fps) * 1000.0
                     page.evaluate("""(timestamp) => {
                         document.getAnimations({subtree: true}).forEach(animation => {
                             try { animation.currentTime = timestamp; } catch (_) {}
                         });
                     }""", timestamp_ms)
-                    frame = page.screenshot(type="jpeg", quality=88, animations="allow", timeout=12000)
-                    ffmpeg.stdin.write(frame)
+                    try:
+                        frame = page.screenshot(type="jpeg", quality=88, animations="allow", timeout=12000)
+                    except Exception:
+                        if cancel_check:
+                            cancel_check()
+                        raise
+                    _write_pipe_cancellable(ffmpeg.stdin, frame, cancel_check)
                     if frame_index % max(1, fps // 2) == 0 or frame_index == frame_count - 1:
                         fraction = (frame_index + 1) / frame_count
                         progress(8 + fraction * 78, f"Merender frame {frame_index + 1:,}/{frame_count:,}")
@@ -211,6 +247,8 @@ def render_video(
         progress(98, "Memeriksa hasil MP4")
         if not output_path.exists() or output_path.stat().st_size < 1024:
             raise RuntimeError("File MP4 hasil render tidak valid atau terlalu kecil.")
+        if cancel_check:
+            cancel_check()
         progress(100, "Render selesai")
     finally:
         ffmpeg_error_file.close()
