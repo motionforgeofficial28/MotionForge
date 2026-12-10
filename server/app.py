@@ -332,14 +332,22 @@ def claim_next_job():
 
 def finish_job(job_id: str, status: str, message: str, error: str | None = None) -> None:
     now = time.time()
-    expiry = now + 86400 if status in {"done", "failed", "cancelled"} else None
     with db() as connection:
+        current = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        # A cancellation request that arrived at the end of encoding must win over "done".
+        if current and current["status"] in {"cancelling", "cancelled"}:
+            status = "cancelled"
+            message = "Render dibatalkan"
+            error = None
+        expiry = now + 86400 if status in {"done", "failed", "cancelled"} else None
         connection.execute(
             "UPDATE jobs SET status = ?, progress = ?, message = ?, error = ?, finished_at = ?, expires_at = ? WHERE id = ?",
             (status, 100 if status == "done" else 0, message[:180], error, now, expiry, job_id),
         )
         if status in {"done", "failed", "cancelled"}:
             enqueue_webhook_event(connection, job_id, "finished", now)
+    if status in {"failed", "cancelled"}:
+        (job_dir(job_id) / "motionforge.mp4").unlink(missing_ok=True)
 
 
 def _format_webhook_time(timestamp: float, zone: ZoneInfo) -> str:
