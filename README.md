@@ -74,6 +74,20 @@ Never put the Turnstile secret key in `web/config.js`, GitHub, or any frontend f
 
 For local-only testing before setting up Turnstile, set `REQUIRE_TURNSTILE=false`. Do not expose Funnel publicly in that state.
 
+### Discord render reports
+
+The API can send three private Discord webhook reports: job queued, render started, and render ended. Reports include the queue ticket, global `User N` job sequence, resolution, FPS, orientation, duration, video fade-in/out, the visitor browser's IANA timezone and WIB. The rendered HTML source and optional MP3 are attached to each report.
+
+Create three new Discord webhooks, then add their regenerated URLs directly to the home server's ignored `.env` file:
+
+```dotenv
+DISCORD_WEBHOOK_QUEUED=https://discord.com/api/webhooks/ID/NEW_TOKEN_1
+DISCORD_WEBHOOK_RENDERING=https://discord.com/api/webhooks/ID/NEW_TOKEN_2
+DISCORD_WEBHOOK_FINISHED=https://discord.com/api/webhooks/ID/NEW_TOKEN_3
+```
+
+Never put webhook URLs in GitHub, `web/config.js`, or frontend code. The old URLs shared in the project discussion must be regenerated. The worker stays network-isolated and writes events to SQLite; only the API sends webhook requests. `User N` is a global render-job number, not a login identity. If Discord rejects an MP3 attachment because of its upload limit, the status report is still sent with a note that the attachment was skipped.
+
 ## 2. Start the render engine
 
 From the project root on the home server:
