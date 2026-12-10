@@ -151,6 +151,7 @@ def init_db() -> None:
     RENDER_ROOT.mkdir(parents=True, exist_ok=True)
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
@@ -492,6 +493,7 @@ def mark_webhook_sent(event_id: int, job_id: str) -> None:
         ).fetchone()[0]
         job = connection.execute("SELECT cleanup_requested FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if job and job["cleanup_requested"] and pending == 0:
+            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
             connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             should_remove_files = True
     if should_remove_files:
@@ -888,6 +890,7 @@ def delete_downloaded_job(job_id: str) -> None:
         if pending:
             connection.execute("UPDATE jobs SET cleanup_requested = 1 WHERE id = ?", (job_id,))
         else:
+            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
             connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             should_remove_files = True
     if should_remove_files:
