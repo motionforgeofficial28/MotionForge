@@ -20,11 +20,27 @@ RESOLUTIONS = {
 }
 
 
-def _run_ffmpeg(command: list[str], error_label: str) -> None:
-    result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
-        tail = (result.stderr or "")[-1800:]
-        raise RuntimeError(f"{error_label}. FFmpeg: {tail}")
+def _run_ffmpeg(
+    command: list[str],
+    error_label: str,
+    progress: Callable[[float, str], None] | None = None,
+) -> None:
+    with tempfile.TemporaryFile() as error_file:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=error_file)
+        try:
+            while process.poll() is None:
+                if progress:
+                    progress(90, "Menyelesaikan encoding MP4")
+                time.sleep(1)
+        except Exception:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            raise
+        if process.returncode != 0:
+            error_file.seek(0)
+            tail = error_file.read().decode("utf-8", "replace")[-1800:]
+            raise RuntimeError(f"{error_label}. FFmpeg: {tail}")
 
 
 def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
@@ -136,7 +152,13 @@ def render_video(
                         fraction = (frame_index + 1) / frame_count
                         progress(8 + fraction * 78, f"Merender frame {frame_index + 1:,}/{frame_count:,}")
                 ffmpeg.stdin.close()
-                return_code = ffmpeg.wait(timeout=max(180, int(duration * 35)))
+                encode_deadline = time.monotonic() + max(180, int(duration * 35))
+                while ffmpeg.poll() is None:
+                    progress(86, "Menyusun video sementara")
+                    if time.monotonic() > encode_deadline:
+                        raise TimeoutError("Waktu penyusunan video sementara habis.")
+                    time.sleep(1)
+                return_code = ffmpeg.returncode
                 if return_code != 0:
                     ffmpeg_error_file.seek(0)
                     detail = ffmpeg_error_file.read().decode("utf-8", "replace")[-1800:]
@@ -185,7 +207,7 @@ def render_video(
                 str(output_path),
             ])
 
-        _run_ffmpeg(final_command, "Gagal membuat MP4 final")
+        _run_ffmpeg(final_command, "Gagal membuat MP4 final", progress=progress)
         progress(98, "Memeriksa hasil MP4")
         if not output_path.exists() or output_path.stat().st_size < 1024:
             raise RuntimeError("File MP4 hasil render tidak valid atau terlalu kecil.")

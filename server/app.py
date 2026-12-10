@@ -29,8 +29,7 @@ DATA_ROOT = Path(os.getenv("DATA_DIR", str(ROOT / "data"))).resolve()
 DB_PATH = DATA_ROOT / "motionforge.sqlite3"
 MAX_HTML_BYTES = int(os.getenv("MAX_HTML_BYTES", "524288"))
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(30 * 1024 * 1024)))
-MAX_DURATION_SECONDS = int(os.getenv("MAX_DURATION_SECONDS", "120"))
-MAX_TOTAL_FRAMES = int(os.getenv("MAX_TOTAL_FRAMES", "3600"))
+MAX_DURATION_SECONDS = 600
 MAX_QUEUE_SIZE = int(os.getenv("MAX_QUEUE_SIZE", "12"))
 MAX_JOBS_PER_IP_HOUR = int(os.getenv("MAX_JOBS_PER_IP_HOUR", "12"))
 REQUIRE_TURNSTILE = os.getenv("REQUIRE_TURNSTILE", "true").lower() == "true"
@@ -191,34 +190,58 @@ def cleanup_expired() -> None:
             connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
 
 
+class RenderCancelled(Exception):
+    """Raised when a user cancels a running render."""
+
+
 def set_progress(job_id: str, value: float, message: str) -> None:
     with db() as connection:
+        row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row or row["status"] in {"cancelling", "cancelled"}:
+            raise RenderCancelled("Render dibatalkan pengguna.")
         connection.execute(
             "UPDATE jobs SET progress = ?, message = ? WHERE id = ? AND status = 'rendering'",
             (max(0, min(100, value)), message[:180], job_id),
         )
 
 
+def render_workload(row: sqlite3.Row | dict) -> float:
+    try:
+        settings = json.loads(row["settings_json"])
+        resolution = int(settings.get("resolution", 1080))
+        pixels = (resolution / 720) ** 2
+        frames = math.ceil(float(settings.get("duration", 10)) * int(settings.get("fps", 30)))
+        return max(1.0, frames * pixels)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return float("inf")
+
+
 def claim_next_job():
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute(
-            "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
-        ).fetchone()
-        if row is None:
+        rows = connection.execute(
+            "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC"
+        ).fetchall()
+        if not rows:
             connection.commit()
             return None
+        now = time.time()
+        # Prefer lower pixel-frame workloads. A 30-minute aging override prevents starvation.
+        aged = [row for row in rows if now - float(row["created_at"]) >= 1800]
+        chosen = min(aged, key=lambda row: row["created_at"]) if aged else min(
+            rows, key=lambda row: (render_workload(row), row["created_at"])
+        )
         connection.execute(
             "UPDATE jobs SET status = 'rendering', started_at = ?, progress = 1, message = 'Menyiapkan render' WHERE id = ?",
-            (time.time(), row["id"]),
+            (now, chosen["id"]),
         )
         connection.commit()
-        return dict(row)
+        return dict(chosen)
 
 
 def finish_job(job_id: str, status: str, message: str, error: str | None = None) -> None:
     now = time.time()
-    expiry = now + 86400 if status in {"done", "failed"} else None
+    expiry = now + 86400 if status in {"done", "failed", "cancelled"} else None
     with db() as connection:
         connection.execute(
             "UPDATE jobs SET status = ?, progress = ?, message = ?, error = ?, finished_at = ?, expires_at = ? WHERE id = ?",
@@ -347,6 +370,9 @@ def render_claimed_job(job: dict) -> None:
         with db() as connection:
             connection.execute("UPDATE jobs SET output_path = ? WHERE id = ?", (str(output_path), job_id))
         finish_job(job_id, "done", "MP4 siap diunduh")
+    except RenderCancelled:
+        remove_job_files(job_id)
+        finish_job(job_id, "cancelled", "Render dibatalkan")
     except Exception as exc:
         remove_job_files(job_id)
         finish_job(job_id, "failed", "Render gagal", str(exc)[:1200])
@@ -420,7 +446,6 @@ async def config():
         "turnstile_required": REQUIRE_TURNSTILE,
         "turnstile_site_key": os.getenv("TURNSTILE_SITE_KEY", ""),
         "max_duration_seconds": MAX_DURATION_SECONDS,
-        "max_total_frames": MAX_TOTAL_FRAMES,
         "max_html_bytes": MAX_HTML_BYTES,
         "max_audio_bytes": MAX_AUDIO_BYTES,
         "max_queue_size": MAX_QUEUE_SIZE,
@@ -494,10 +519,7 @@ async def create_job(
             raise HTTPException(status_code=422, detail="Upload soundtrack dulu untuk mengikuti durasinya.")
 
         if parsed.duration > MAX_DURATION_SECONDS:
-            raise HTTPException(status_code=422, detail=f"Durasi maksimum server saat ini {MAX_DURATION_SECONDS} detik.")
-        if math.ceil(parsed.duration * parsed.fps) > MAX_TOTAL_FRAMES:
-            max_seconds = MAX_TOTAL_FRAMES / parsed.fps
-            raise HTTPException(status_code=422, detail=f"Kombinasi durasi dan FPS terlalu berat. Maksimum {max_seconds:.1f} detik pada {parsed.fps} FPS untuk server ini.")
+            raise HTTPException(status_code=422, detail="Durasi maksimum adalah 600 detik (10 menit).")
         if parsed.video_fade_in + parsed.video_fade_out > parsed.duration:
             raise HTTPException(status_code=422, detail="Total durasi fade video tidak boleh melebihi durasi video.")
         if parsed.audio_fade_in + parsed.audio_fade_out > parsed.duration:
@@ -529,6 +551,32 @@ async def get_job(job_id: str):
     if not row:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
     return public_job(row)
+
+@app.delete("/api/jobs/{job_id}")
+async def cancel_job(job_id: str):
+    with db() as connection:
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+        if row["status"] in {"done", "failed", "cancelled"}:
+            return public_job(row)
+        if row["status"] == "queued":
+            connection.execute(
+                "UPDATE jobs SET status = 'cancelled', message = 'Render dibatalkan', finished_at = ?, expires_at = ? WHERE id = ?",
+                (time.time(), time.time() + 86400, job_id),
+            )
+            queued_cancelled = True
+        else:
+            connection.execute(
+                "UPDATE jobs SET status = 'cancelling', message = 'Membatalkan render…' WHERE id = ?",
+                (job_id,),
+            )
+            queued_cancelled = False
+    if queued_cancelled:
+        remove_job_files(job_id)
+    with db() as connection:
+        updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return public_job(updated)
 
 
 def delete_downloaded_job(job_id: str) -> None:
