@@ -9,3 +9,11 @@
 .subtle-button.selected{border-color:rgba(169,239,103,.5);color:#d7f4bd;background:rgba(169,239,103,.07)}
 
 [hidden]{display:none!important}
+
+
+.job-live-time{display:flex;align-items:center;gap:6px;margin-top:6px;padding:6px 8px;border:1px solid rgba(169,239,103,.2);border-radius:5px;background:rgba(169,239,103,.055);color:#bde994;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.job-live-time::before{content:"";width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#a9ef67;box-shadow:0 0 8px rgba(169,239,103,.65);animation:job-live-pulse 1.4s ease-in-out infinite}
+.job-live-time.job-live-overdue{color:#f0c28b;border-color:rgba(240,194,139,.2);background:rgba(240,194,139,.05)}
+.job-live-time.job-live-overdue::before{background:#f0c28b;box-shadow:none}
+.job-live-time.job-live-finished::before{background:#a9ef67;animation:none}
+@keyframes job-live-pulse{0%,100%{opacity:1}50%{opacity:.35}}
