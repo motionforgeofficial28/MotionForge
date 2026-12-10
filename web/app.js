@@ -536,7 +536,9 @@
       }
       if (remaining !== null && remaining > 0) {
         element.textContent = (idLanguage ? 'Berjalan ' : 'Elapsed ') +
-          formatRenderClock(elapsed) + (idLanguage ? ' · Sisa ~' : ' · Left ~') +
+          formatRenderClock(elapsed) + (state.extensions
+            ? (idLanguage ? ' · Estimasi diperpanjang · Sisa ~' : ' · ETA extended · Left ~')
+            : (idLanguage ? ' · Sisa ~' : ' · Left ~')) +
           formatRenderClock(remaining);
         element.classList.remove('job-live-overdue');
       } else {
