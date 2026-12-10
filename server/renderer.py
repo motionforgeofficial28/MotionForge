@@ -20,11 +20,27 @@ RESOLUTIONS = {
 }
 
 
-def _run_ffmpeg(command: list[str], error_label: str) -> None:
-    result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
-        tail = (result.stderr or "")[-1800:]
-        raise RuntimeError(f"{error_label}. FFmpeg: {tail}")
+def _run_ffmpeg(
+    command: list[str],
+    error_label: str,
+    progress: Callable[[float, str], None] | None = None,
+) -> None:
+    with tempfile.TemporaryFile() as error_file:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=error_file)
+        try:
+            while process.poll() is None:
+                if progress:
+                    progress(90, "Menyelesaikan encoding MP4")
+                time.sleep(1)
+        except Exception:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            raise
+        if process.returncode != 0:
+            error_file.seek(0)
+            tail = error_file.read().decode("utf-8", "replace")[-1800:]
+            raise RuntimeError(f"{error_label}. FFmpeg: {tail}")
 
 
 def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
@@ -185,7 +201,7 @@ def render_video(
                 str(output_path),
             ])
 
-        _run_ffmpeg(final_command, "Gagal membuat MP4 final")
+        _run_ffmpeg(final_command, "Gagal membuat MP4 final", progress=progress)
         progress(98, "Memeriksa hasil MP4")
         if not output_path.exists() or output_path.stat().st_size < 1024:
             raise RuntimeError("File MP4 hasil render tidak valid atau terlalu kecil.")
