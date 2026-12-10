@@ -169,6 +169,37 @@ def init_db() -> None:
                 client_ip TEXT
             )
         """)
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)").fetchall()}
+        migrations = {
+            "user_number": "ALTER TABLE jobs ADD COLUMN user_number INTEGER",
+            "queue_number": "ALTER TABLE jobs ADD COLUMN queue_number INTEGER",
+            "client_timezone": "ALTER TABLE jobs ADD COLUMN client_timezone TEXT NOT NULL DEFAULT 'Asia/Jakarta'",
+            "cleanup_requested": "ALTER TABLE jobs ADD COLUMN cleanup_requested INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, statement in migrations.items():
+            if column not in columns:
+                connection.execute(statement)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS job_counters (
+                name TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS webhook_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                event_at REAL NOT NULL,
+                created_at REAL NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at REAL NOT NULL DEFAULT 0,
+                sent_at REAL,
+                last_error TEXT
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_webhook_outbox_pending ON webhook_outbox(sent_at, next_attempt_at, id)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_webhook_outbox_job ON webhook_outbox(job_id, sent_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_expiry ON jobs(expires_at)")
         connection.execute("""
@@ -189,15 +220,29 @@ def remove_job_files(job_id: str) -> None:
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
 
 
+def enqueue_webhook_event(connection: sqlite3.Connection, job_id: str, event_type: str, event_at: float) -> None:
+    connection.execute(
+        "INSERT INTO webhook_outbox (job_id, event_type, event_at, created_at) VALUES (?, ?, ?, ?)",
+        (job_id, event_type, event_at, time.time()),
+    )
+
+
 def cleanup_expired() -> None:
     now = time.time()
     with db() as connection:
         rows = connection.execute(
-            "SELECT id FROM jobs WHERE expires_at IS NOT NULL AND expires_at <= ? AND status IN ('done','failed')",
-            (now,),
+            """SELECT j.id FROM jobs j
+               WHERE j.expires_at IS NOT NULL AND j.expires_at <= ?
+                 AND j.status IN ('done','failed','cancelled')
+                 AND NOT EXISTS (
+                     SELECT 1 FROM webhook_outbox w
+                     WHERE w.job_id = j.id AND w.sent_at IS NULL AND w.attempts < ?
+                 )""",
+            (now, MAX_WEBHOOK_ATTEMPTS),
         ).fetchall()
         for row in rows:
             remove_job_files(row["id"])
+            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (row["id"],))
             connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
 
 
@@ -205,15 +250,34 @@ class RenderCancelled(Exception):
     """Raised when a user cancels a running render."""
 
 
+def cancellation_guard(job_id: str):
+    last_check = 0.0
+
+    def check() -> None:
+        nonlocal last_check
+        now = time.monotonic()
+        if now - last_check < 0.2:
+            return
+        last_check = now
+        with db() as connection:
+            row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row or row["status"] in {"cancelling", "cancelled"}:
+            raise RenderCancelled("Render dibatalkan pengguna.")
+
+    return check
+
+
 def set_progress(job_id: str, value: float, message: str) -> None:
     with db() as connection:
         row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row or row["status"] in {"cancelling", "cancelled"}:
             raise RenderCancelled("Render dibatalkan pengguna.")
-        connection.execute(
+        updated = connection.execute(
             "UPDATE jobs SET progress = ?, message = ? WHERE id = ? AND status = 'rendering'",
             (max(0, min(100, value)), message[:180], job_id),
         )
+        if updated.rowcount != 1:
+            raise RenderCancelled("Render dibatalkan pengguna.")
 
 
 def render_workload(row: sqlite3.Row | dict) -> float:
