@@ -10,8 +10,9 @@ import time
 import uuid
 import math
 from collections import defaultdict, deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Iterator, Literal
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -120,14 +121,20 @@ app.add_middleware(
 
 _ip_submissions: dict[str, deque[float]] = defaultdict(deque)
 _worker_task: asyncio.Task | None = None
+_heartbeat_task: asyncio.Task | None = None
 
 
-def db() -> sqlite3.Connection:
+@contextmanager
+def db() -> Iterator[sqlite3.Connection]:
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=30)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA journal_mode=WAL")
-    return connection
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def init_db() -> None:
@@ -154,6 +161,12 @@ def init_db() -> None:
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_expiry ON jobs(expires_at)")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS worker_heartbeat (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_seen REAL NOT NULL
+            )
+        """)
         # If the container stopped mid-render, re-queue that durable job on restart.
         connection.execute("UPDATE jobs SET status = 'queued', progress = 0, message = 'Render dilanjutkan setelah server aktif' WHERE status = 'rendering'")
 
@@ -323,6 +336,21 @@ def render_claimed_job(job: dict) -> None:
         finish_job(job_id, "failed", "Render gagal", str(exc)[:1200])
 
 
+def touch_worker_heartbeat() -> None:
+    with db() as connection:
+        connection.execute(
+            "INSERT INTO worker_heartbeat (id, last_seen) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen",
+            (time.time(),),
+        )
+
+
+async def worker_heartbeat_loop() -> None:
+    while True:
+        await asyncio.to_thread(touch_worker_heartbeat)
+        await asyncio.sleep(2)
+
+
 async def worker_loop() -> None:
     last_cleanup = 0.0
     while True:
@@ -338,26 +366,36 @@ async def worker_loop() -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    global _worker_task
+    global _worker_task, _heartbeat_task
     init_db()
     if RUN_WORKER:
         _worker_task = asyncio.create_task(worker_loop())
+        _heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global _worker_task
-    if _worker_task:
-        _worker_task.cancel()
-        try:
-            await _worker_task
-        except asyncio.CancelledError:
-            pass
+    global _worker_task, _heartbeat_task
+    for task in (_worker_task, _heartbeat_task):
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "service": "MotionForge Render API"}
+    with db() as connection:
+        row = connection.execute(
+            "SELECT last_seen FROM worker_heartbeat WHERE id = 1"
+        ).fetchone()
+    last_seen = float(row["last_seen"]) if row else 0.0
+    render_ready = bool(last_seen and (time.time() - last_seen) <= 8)
+    if not render_ready:
+        return JSONResponse({"ok": False, "render_ready": False}, status_code=503)
+    return {"ok": True, "render_ready": True}
 
 
 @app.get("/api/config")

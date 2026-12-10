@@ -4,14 +4,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from .app import init_db, worker_loop
+from .app import init_db, worker_heartbeat_loop, worker_loop
 
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     init_db()
     logging.info("MotionForge isolated render worker started")
-    await worker_loop()
+    await asyncio.gather(worker_loop(), worker_heartbeat_loop())
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./styles.css">
   <script src="./config.js"></script>
   <script defer src="./app.js"></script>
+  <script defer src="./public-release.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -20,7 +21,7 @@
         <span class="brand-version">STUDIO</span>
       </a>
       <div class="topbar-right">
-        <span class="server-indicator"><i id="serverDot" class="status-dot"></i><span id="serverStatus" data-i18n="connecting">Connecting</span></span>
+        <span class="server-indicator"><i id="serverDot" class="status-dot"></i><span id="serverStatus" data-i18n="connecting">Checking availability</span></span>
         <label class="language-select-wrap" aria-label="Language">
           <span class="language-icon">◎</span>
           <select id="languageSelect" class="language-select">
@@ -39,7 +40,7 @@
           <p class="intro-copy" data-i18n="intro">Build in the browser, preview the motion, then render a downloadable MP4.</p>
         </div>
         <div class="intro-meta">
-          <span class="meta-chip"><span class="chip-mark"></span><span data-i18n="localRender">Home-server rendering</span></span>
+          <span class="meta-chip"><span class="chip-mark"></span><span data-i18n="localRender">MP4 video creation</span></span>
           <span class="meta-note" data-i18n="noInstall">No desktop app required</span>
         </div>
       </section>
@@ -173,7 +174,7 @@
 
               <div class="render-action-wrap">
                 <button id="renderBtn" class="render-button" type="button"><span class="render-button-mark">◈</span><span data-i18n="renderMp4">Render MP4</span><span class="render-arrow">→</span></button>
-                <p class="render-note"><span class="lock-symbol">⌑</span><span data-i18n="renderNote">Rendered on your configured home server.</span></p>
+                <p class="render-note"><span class="lock-symbol">⌑</span><span data-i18n="renderNote">Estimated time adapts to your output settings.</span></p>
                 <div id="turnstileContainer" class="turnstile-container" hidden></div>
               </div>
             </div>
@@ -182,10 +183,10 @@
           <section class="panel queue-panel">
             <div class="queue-header"><div class="panel-title-group"><span class="panel-index">04</span><div><h2 data-i18n="renderQueue">Render queue</h2><p data-i18n="queueSubtitle">Jobs are processed one at a time.</p></div></div><span class="queue-count" id="queueCount">0</span></div>
             <div class="queue-body" id="queueBody"><div class="queue-empty"><span class="queue-empty-icon">≋</span><span data-i18n="queueEmpty">No active render jobs.</span></div></div>
-            <div class="queue-footer"><span class="queue-worker"><i class="status-dot working-dot"></i><span data-i18n="singleWorker">Single render worker</span></span><span data-i18n="autoCleanup">Files expire after 24 hours</span></div>
+            <div class="queue-footer"><span class="queue-worker"><i class="status-dot working-dot"></i><span data-i18n="singleWorker">Sequential rendering</span></span><span data-i18n="autoCleanup">Files expire after 24 hours</span></div>
           </section>
 
-          <section class="notice-card"><span class="notice-icon">i</span><p data-i18n="securityNotice">For safety, external network requests inside submitted HTML are blocked during server rendering. Embed assets directly in your HTML.</p></section>
+          <section class="notice-card"><span class="notice-icon">i</span><p data-i18n="securityNotice">External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.</p></section>
         </aside>
       </section>
 

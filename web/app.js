@@ -47,10 +47,10 @@
 
   const translations = {
     en: {
-      connecting: 'Connecting', connected: 'Render server online', disconnected: 'Server unavailable',
+      connecting: 'Checking availability', connected: 'Render engine available', disconnected: 'Render engine offline',
       workspaceLabel: 'HTML MOTION WORKSPACE', headline: 'Bring your HTML to life.',
       intro: 'Build in the browser, preview the motion, then render a downloadable MP4.',
-      localRender: 'Home-server rendering', noInstall: 'No desktop app required',
+      localRender: 'MP4 video creation', noInstall: 'No desktop app required',
       codeTitle: 'HTML source', codeSubtitle: 'Paste a complete HTML document or a fragment.',
       loadExample: 'Load example', editorHint: 'HTML · CSS · JavaScript', clientSideEditor: 'Lightweight browser editor',
       previewTitle: 'Preview', previewSubtitle: 'Check timing and layout before rendering.', landscape: 'Landscape', portrait: 'Portrait',
@@ -61,30 +61,30 @@
       durationHint: 'Choose a duration between 1 and 120 seconds.', soundtrack: 'Soundtrack', optional: 'OPTIONAL', uploadMp3: 'Upload MP3 file',
       uploadHint: 'MP3 only · maximum 30 MB', browse: 'Browse', volume: 'Volume', audioFadeIn: 'Audio fade in', audioFadeOut: 'Audio fade out',
       videoFade: 'Video fade', fadeAnimation: 'ANIMATION', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
-      renderNote: 'Rendered on your configured home server.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed one at a time.',
-      queueEmpty: 'No active render jobs.', singleWorker: 'Single render worker', autoCleanup: 'Files expire after 24 hours',
-      securityNotice: 'For safety, external network requests inside submitted HTML are blocked during server rendering. Embed assets directly in your HTML.',
+      renderNote: 'Estimated time adapts to your output settings.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed in queue order.',
+      queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Files expire after 24 hours',
+      securityNotice: 'External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.',
       footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
-      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', failed: 'Render failed', downloaded: 'Downloaded · removed from server',
+      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', failed: 'Render failed', downloaded: 'Downloaded · temporary file cleared',
       queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
-      emptyCode: 'Add your HTML code first.', badApi: 'Set API_BASE_URL in web/config.js to your Tailscale Funnel URL.',
+      emptyCode: 'Add your HTML code first.', badApi: 'Rendering is currently unavailable. Please try again later.',
       uploadFirst: 'Upload an MP3 soundtrack first.', fileTooLarge: 'The MP3 exceeds the 30 MB upload limit.',
       onlyMp3: 'Please choose an MP3 file.', previewError: 'Could not update the preview.',
       renderSubmitted: 'Your render has been added to the queue.', renderFailed: 'Could not submit this render.',
-      serverConfigMissing: 'The server is online, but the public API URL is not configured.',
+      serverConfigMissing: 'Rendering is currently unavailable. Please try again later.',
       antiBotMissing: 'Anti-bot verification is required. Configure the public and secret Turnstile keys.',
       needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 120 seconds.',
-      fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the server frame limit.',
+      fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the rendering limits.',
       refreshPage: 'Refresh the page to submit another job after downloading.',
       mp4Ready: 'Your MP4 is ready. Download it within 24 hours.',
-      renderWaiting: 'Waiting for the render worker…', previewStopped: 'Preview paused',
+      renderWaiting: 'Waiting for your render to start…', previewStopped: 'Preview paused',
       fileReadError: 'The soundtrack file could not be read.',
     },
     id: {
-      connecting: 'Menghubungkan', connected: 'Server render aktif', disconnected: 'Server tidak tersedia',
+      connecting: 'Memeriksa ketersediaan', connected: 'Engine render tersedia', disconnected: 'Engine render sedang off',
       workspaceLabel: 'RUANG KERJA HTML MOTION', headline: 'Hidupkan HTML lu.',
       intro: 'Tulis di browser, cek animasinya, lalu render menjadi MP4 yang bisa diunduh.',
-      localRender: 'Render di home server', noInstall: 'Tanpa aplikasi desktop',
+      localRender: 'Pembuatan video MP4', noInstall: 'Tanpa aplikasi desktop',
       codeTitle: 'Source HTML', codeSubtitle: 'Tempel dokumen HTML lengkap atau potongan kode.',
       loadExample: 'Muat contoh', editorHint: 'HTML · CSS · JavaScript', clientSideEditor: 'Editor browser yang ringan',
       previewTitle: 'Preview', previewSubtitle: 'Periksa timing dan layout sebelum render.', landscape: 'Landscape', portrait: 'Potrait',
@@ -95,24 +95,24 @@
       durationHint: 'Atur durasi antara 1 sampai 120 detik.', soundtrack: 'Soundtrack', optional: 'OPSIONAL', uploadMp3: 'Upload file MP3',
       uploadHint: 'Hanya MP3 · maksimum 30 MB', browse: 'Pilih file', volume: 'Volume', audioFadeIn: 'Fade in audio', audioFadeOut: 'Fade out audio',
       videoFade: 'Fade video', fadeAnimation: 'ANIMASI', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
-      renderNote: 'Diproses di home server yang lu konfigurasi.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses satu per satu.',
-      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Satu worker render', autoCleanup: 'File dihapus setelah 24 jam',
-      securityNotice: 'Demi keamanan, request jaringan eksternal dari HTML akan diblokir saat render di server. Sematkan aset langsung di HTML.',
+      renderNote: 'Estimasi waktu disesuaikan dengan pengaturan video.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses sesuai urutan antrean.',
+      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File dihapus setelah 24 jam',
+      securityNotice: 'Permintaan jaringan eksternal dari HTML yang dikirim diblokir selama proses render. Sematkan aset langsung di HTML.',
       footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
-      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', failed: 'Render gagal', downloaded: 'Terunduh · dihapus dari server',
+      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', failed: 'Render gagal', downloaded: 'Terunduh · file sementara dibersihkan',
       queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
-      emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Atur API_BASE_URL di web/config.js ke URL Tailscale Funnel lu.',
+      emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       uploadFirst: 'Upload soundtrack MP3 terlebih dahulu.', fileTooLarge: 'File MP3 melebihi batas upload 30 MB.',
       onlyMp3: 'Pilih file berformat MP3.', previewError: 'Preview gagal diperbarui.',
       renderSubmitted: 'Render berhasil dimasukkan ke antrean.', renderFailed: 'Render gagal dikirim.',
-      serverConfigMissing: 'Server aktif, tetapi URL API publik belum dikonfigurasi.',
+      serverConfigMissing: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       antiBotMissing: 'Verifikasi anti-bot wajib aktif. Atur public key dan secret key Turnstile.',
       needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 120 detik.',
       fadeRange: 'Total durasi fade tidak boleh melebihi durasi video.',
-      frameLimit: 'Kombinasi FPS dan durasi melewati batas frame server.',
+      frameLimit: 'Kombinasi FPS dan durasi melewati batas render.',
       refreshPage: 'Refresh halaman untuk mengirim job lain setelah download.',
       mp4Ready: 'MP4 sudah siap. Download dalam waktu 24 jam.',
-      renderWaiting: 'Menunggu worker render…', previewStopped: 'Preview dijeda',
+      renderWaiting: 'Menunggu giliran render…', previewStopped: 'Preview dijeda',
       fileReadError: 'File soundtrack tidak bisa dibaca.',
     }
   };
@@ -527,7 +527,7 @@
     if (button) button.disabled = true;
     const url = apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`);
     window.location.assign(url);
-    showToast(language === 'id' ? 'Download dimulai. File akan dihapus dari server setelah terkirim.' : 'Download started. The server removes the file after transfer.');
+    showToast(language === 'id' ? 'Download dimulai. File sementara dibersihkan setelah terkirim.' : 'Download started. Your temporary file will be cleared after transfer.');
     setTimeout(() => pollTrackedJobs(), 4500);
   }
 
@@ -617,7 +617,7 @@
   async function connectServer() {
     if (!apiBase || apiBase.includes('REPLACE-WITH')) {
       setServerStatus('offline', t('disconnected'));
-      $('#renderBtn').disabled = false;
+      $('#renderBtn').disabled = true;
       return;
     }
     try {
@@ -637,7 +637,7 @@
       setInterval(refreshQueueCount, 5000);
     } catch (error) {
       setServerStatus('offline', t('disconnected'));
-      $('#renderBtn').disabled = false;
+      $('#renderBtn').disabled = true;
     }
   }
 
