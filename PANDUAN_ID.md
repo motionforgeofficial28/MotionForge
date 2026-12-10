@@ -106,6 +106,27 @@ Origin tidak menyertakan path `/MotionForge/`.
 
 Untuk uji lokal sementara, `REQUIRE_TURNSTILE=false` boleh dipakai. Jangan aktifkan Funnel publik sebelum Turnstile dikonfigurasi dan `REQUIRE_TURNSTILE=true`.
 
+### Laporan render ke Discord
+
+MotionForge dapat mengirim tiga laporan otomatis: saat job masuk antrean, saat render dimulai, dan saat render berakhir. Setiap laporan berisi nomor antrean, label `User N`, resolusi, FPS, orientasi, durasi, fade video In/Out, waktu lokal browser, dan waktu WIB. Source HTML serta MP3 (jika digunakan) ikut dilampirkan pada setiap laporan.
+
+1. Buat tiga webhook baru di channel Discord tujuan. Karena URL webhook lama pernah dibagikan, **hapus/regenerate ketiganya terlebih dahulu** dan jangan gunakan URL lama lagi.
+2. Tambahkan URL hasil regenerate langsung ke file `.env` di home server:
+
+   ```dotenv
+   DISCORD_WEBHOOK_QUEUED=https://discord.com/api/webhooks/ID/TOKEN_BARU_1
+   DISCORD_WEBHOOK_RENDERING=https://discord.com/api/webhooks/ID/TOKEN_BARU_2
+   DISCORD_WEBHOOK_FINISHED=https://discord.com/api/webhooks/ID/TOKEN_BARU_3
+   ```
+
+3. Simpan `.env`, lalu rebuild dan restart API serta worker seperti langkah instalasi di bawah.
+
+URL webhook adalah **secret/bearer token**. Jangan menaruh URL-nya di `web/config.js`, `web/app.js`, GitHub, screenshot, atau pesan publik. File `.env` sudah masuk `.gitignore`; tetap batasi akses ke komputer/server yang menyimpannya.
+
+Zona waktu lokal diambil dari pengaturan zona waktu browser pengunjung (IANA timezone), bukan dari GPS. WIB selalu dihitung sebagai `Asia/Jakarta`. Karena MotionForge belum memakai akun login, `User 1`, `User 2`, dan seterusnya adalah nomor urut job global, bukan identitas akun unik. Jika Discord menolak ukuran lampiran MP3, laporan tetap dikirim dengan catatan bahwa lampiran MP3 dilewati.
+
+Worker render tetap memakai `network_mode: none`. Worker hanya menulis event ke antrean lokal SQLite; API yang mengirim laporan ke Discord. Jadi akses jaringan untuk webhook tidak diberikan ke HTML yang sedang dirender.
+
 ### Permission folder (Linux)
 
 Container berjalan dengan UID `10001`. Pada Linux, jalankan sekali:
