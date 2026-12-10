@@ -310,8 +310,10 @@ def claim_next_job():
             "UPDATE jobs SET status = 'rendering', started_at = ?, progress = 1, message = 'Menyiapkan render' WHERE id = ?",
             (now, chosen["id"]),
         )
+        started = connection.execute("SELECT * FROM jobs WHERE id = ?", (chosen["id"],)).fetchone()
+        enqueue_webhook_event(connection, chosen["id"], "rendering", now)
         connection.commit()
-        return dict(chosen)
+        return dict(started)
 
 
 def finish_job(job_id: str, status: str, message: str, error: str | None = None) -> None:
@@ -322,6 +324,8 @@ def finish_job(job_id: str, status: str, message: str, error: str | None = None)
             "UPDATE jobs SET status = ?, progress = ?, message = ?, error = ?, finished_at = ?, expires_at = ? WHERE id = ?",
             (status, 100 if status == "done" else 0, message[:180], error, now, expiry, job_id),
         )
+        if status in {"done", "failed", "cancelled"}:
+            enqueue_webhook_event(connection, job_id, "finished", now)
 
 
 def ffprobe_duration(audio_path: Path) -> float:
@@ -410,6 +414,8 @@ def public_job(row: sqlite3.Row | dict) -> dict:
         "progress": row["progress"],
         "message": row["message"],
         "queue_position": position,
+        "queue_number": row["queue_number"] if "queue_number" in row.keys() else None,
+        "user_number": row["user_number"] if "user_number" in row.keys() else None,
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
@@ -438,18 +444,14 @@ def render_claimed_job(job: dict) -> None:
             output_path=output_path,
             settings=settings,
             progress=lambda value, message: set_progress(job_id, value, message),
+            cancel_check=cancellation_guard(job_id),
         )
-        if audio_path:
-            audio_path.unlink(missing_ok=True)
-        html_path.unlink(missing_ok=True)
         with db() as connection:
             connection.execute("UPDATE jobs SET output_path = ? WHERE id = ?", (str(output_path), job_id))
         finish_job(job_id, "done", "MP4 siap diunduh")
     except RenderCancelled:
-        remove_job_files(job_id)
         finish_job(job_id, "cancelled", "Render dibatalkan")
     except Exception as exc:
-        remove_job_files(job_id)
         finish_job(job_id, "failed", "Render gagal", str(exc)[:1200])
 
 
