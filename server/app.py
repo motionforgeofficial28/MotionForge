@@ -328,6 +328,200 @@ def finish_job(job_id: str, status: str, message: str, error: str | None = None)
             enqueue_webhook_event(connection, job_id, "finished", now)
 
 
+def _format_webhook_time(timestamp: float, zone: ZoneInfo) -> str:
+    return datetime.fromtimestamp(float(timestamp), tz=zone).strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def _webhook_duration(value: float) -> str:
+    seconds = float(value)
+    minutes, remainder = divmod(seconds, 60)
+    if minutes >= 1:
+        return f"{int(minutes):02d}:{remainder:05.2f} ({seconds:.1f} detik)"
+    return f"{seconds:.1f} detik"
+
+
+def build_discord_webhook_payload(job: sqlite3.Row | dict, event: sqlite3.Row | dict) -> dict:
+    settings = json.loads(job["settings_json"])
+    timezone_name = job["client_timezone"] or "Asia/Jakarta"
+    try:
+        local_zone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        local_zone = ZoneInfo("Asia/Jakarta")
+
+    event_type = event["event_type"]
+    event_at = float(event["event_at"])
+    if event_type == "queued":
+        event_label = "Masuk antrean"
+        color = 0x579DFF
+        time_title = "Waktu masuk antrean"
+    elif event_type == "rendering":
+        event_label = "Mulai render"
+        color = 0xF0B44D
+        time_title = "Waktu mulai render"
+    else:
+        state = str(job["status"])
+        event_label = "Render selesai" if state == "done" else f"Render berakhir ({state})"
+        color = 0x42C58A if state == "done" else 0xE16D70
+        time_title = "Waktu render berakhir"
+
+    html_path = Path(job["html_path"])
+    audio_path = Path(job["audio_path"]) if job["audio_path"] else None
+    audio_name = audio_path.name if audio_path else "Tidak menggunakan MP3"
+    user_number = int(job["user_number"] or 0)
+    queue_number = int(job["queue_number"] or 0)
+    fields = [
+        {"name": "Pengguna", "value": f"User {user_number}", "inline": True},
+        {"name": "Nomor antrean", "value": f"#{queue_number}", "inline": True},
+        {"name": "Resolusi", "value": f'{settings.get("resolution", "?")}p', "inline": True},
+        {"name": "Frame rate", "value": f'{settings.get("fps", "?")} FPS', "inline": True},
+        {"name": "Orientasi", "value": str(settings.get("orientation", "landscape")).capitalize(), "inline": True},
+        {"name": "Durasi", "value": _webhook_duration(settings.get("duration", 0)), "inline": True},
+        {
+            "name": "Fade video",
+            "value": (
+                f'In: {float(settings.get("video_fade_in", 0)):.1f} detik'
+                f' · Out: {float(settings.get("video_fade_out", 0)):.1f} detik'
+            ),
+            "inline": False,
+        },
+        {"name": "Source HTML", "value": "source.html terlampir" if html_path.is_file() else "Tidak tersedia", "inline": True},
+        {"name": "Soundtrack MP3", "value": audio_name, "inline": True},
+        {"name": time_title, "value": _format_webhook_time(event_at, local_zone), "inline": False},
+        {"name": f"{time_title} (WIB)", "value": _format_webhook_time(event_at, WIB_ZONE), "inline": False},
+        {"name": "ID job", "value": str(job["id"])[:12], "inline": True},
+    ]
+    if event_type == "finished":
+        fields.insert(8, {"name": "Status akhir", "value": str(job["status"]).upper(), "inline": True})
+    return {
+        "username": "MotionForge Render",
+        "allowed_mentions": {"parse": []},
+        "embeds": [{
+            "title": f"MotionForge • {event_label}",
+            "description": f"User {user_number} · Antrean #{queue_number}",
+            "color": color,
+            "fields": fields,
+            "footer": {"text": "MotionForge private render report"},
+        }],
+    }
+
+
+def send_discord_webhook(url: str, job: sqlite3.Row | dict, event: sqlite3.Row | dict) -> None:
+    payload = build_discord_webhook_payload(job, event)
+    html_path = Path(job["html_path"])
+    audio_path = Path(job["audio_path"]) if job["audio_path"] else None
+
+    def post(include_audio: bool, report_payload: dict):
+        with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0), follow_redirects=False) as client:
+            with ExitStack() as stack:
+                files = []
+                if html_path.is_file():
+                    html_file = stack.enter_context(html_path.open("rb"))
+                    files.append(("files[0]", (html_path.name, html_file, "text/html")))
+                if include_audio and audio_path and audio_path.is_file():
+                    audio_file = stack.enter_context(audio_path.open("rb"))
+                    files.append(("files[1]", (audio_path.name, audio_file, "audio/mpeg")))
+                if files:
+                    response = client.post(
+                        url,
+                        params={"wait": "true"},
+                        data={"payload_json": json.dumps(report_payload, ensure_ascii=False)},
+                        files=files,
+                    )
+                else:
+                    response = client.post(url, params={"wait": "true"}, json=report_payload)
+                return response
+
+    response = post(True, payload)
+    if response.status_code == 413 and audio_path and audio_path.is_file():
+        fallback_payload = json.loads(json.dumps(payload))
+        for field in fallback_payload["embeds"][0]["fields"]:
+            if field["name"] == "Soundtrack MP3":
+                field["value"] += " · Lampiran dilewati karena batas ukuran Discord"
+                break
+        response = post(False, fallback_payload)
+    if response.status_code >= 400:
+        raise RuntimeError(f"Discord webhook returned HTTP {response.status_code}")
+
+
+def claim_next_webhook_event() -> dict | None:
+    now = time.time()
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """SELECT w.* FROM webhook_outbox w
+               WHERE w.sent_at IS NULL AND w.attempts < ? AND w.next_attempt_at <= ?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM webhook_outbox prior
+                     WHERE prior.job_id = w.job_id AND prior.id < w.id
+                       AND prior.sent_at IS NULL AND prior.attempts < ?
+                 )
+               ORDER BY w.id ASC LIMIT 1""",
+            (MAX_WEBHOOK_ATTEMPTS, now, MAX_WEBHOOK_ATTEMPTS),
+        ).fetchone()
+        if not row:
+            connection.commit()
+            return None
+        connection.execute(
+            "UPDATE webhook_outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE id = ?",
+            (now + 300, row["id"]),
+        )
+        claimed = connection.execute("SELECT * FROM webhook_outbox WHERE id = ?", (row["id"],)).fetchone()
+        connection.commit()
+        return dict(claimed)
+
+
+def record_webhook_failure(event_id: int, attempts: int, error_name: str) -> None:
+    delay = min(300, 5 * (2 ** max(0, attempts - 1)))
+    with db() as connection:
+        connection.execute(
+            "UPDATE webhook_outbox SET next_attempt_at = ?, last_error = ? WHERE id = ? AND sent_at IS NULL",
+            (time.time() + delay, error_name[:80], event_id),
+        )
+
+
+def mark_webhook_sent(event_id: int, job_id: str) -> None:
+    should_remove_files = False
+    with db() as connection:
+        connection.execute(
+            "UPDATE webhook_outbox SET sent_at = ?, last_error = NULL WHERE id = ?",
+            (time.time(), event_id),
+        )
+        pending = connection.execute(
+            "SELECT COUNT(*) FROM webhook_outbox WHERE job_id = ? AND sent_at IS NULL AND attempts < ?",
+            (job_id, MAX_WEBHOOK_ATTEMPTS),
+        ).fetchone()[0]
+        job = connection.execute("SELECT cleanup_requested FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if job and job["cleanup_requested"] and pending == 0:
+            connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            should_remove_files = True
+    if should_remove_files:
+        remove_job_files(job_id)
+
+
+async def webhook_dispatcher_loop() -> None:
+    while True:
+        event = await asyncio.to_thread(claim_next_webhook_event)
+        if not event:
+            await asyncio.sleep(1)
+            continue
+        url = DISCORD_WEBHOOKS.get(event["event_type"], "")
+        if not url:
+            await asyncio.to_thread(mark_webhook_sent, event["id"], event["job_id"])
+            continue
+        with db() as connection:
+            job = connection.execute("SELECT * FROM jobs WHERE id = ?", (event["job_id"],)).fetchone()
+        if not job:
+            await asyncio.to_thread(mark_webhook_sent, event["id"], event["job_id"])
+            continue
+        try:
+            await asyncio.to_thread(send_discord_webhook, url, job, event)
+        except Exception as exc:
+            # Never log the URL: a Discord webhook URL is a bearer secret.
+            await asyncio.to_thread(record_webhook_failure, event["id"], event["attempts"], type(exc).__name__)
+        else:
+            await asyncio.to_thread(mark_webhook_sent, event["id"], event["job_id"])
+
+
 def ffprobe_duration(audio_path: Path) -> float:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
