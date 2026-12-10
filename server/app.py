@@ -147,7 +147,7 @@ def db() -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
-def init_db() -> None:
+def init_db(recover_interrupted: bool = False) -> None:
     RENDER_ROOT.mkdir(parents=True, exist_ok=True)
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     with db() as connection:
@@ -209,8 +209,21 @@ def init_db() -> None:
                 last_seen REAL NOT NULL
             )
         """)
-        # If the container stopped mid-render, re-queue that durable job on restart.
-        connection.execute("UPDATE jobs SET status = 'queued', progress = 0, message = 'Render dilanjutkan setelah server aktif' WHERE status = 'rendering'")
+        if recover_interrupted:
+            # Only the render worker calls this: an API-only restart must not mutate a live render.
+            connection.execute(
+                "UPDATE jobs SET status = 'queued', progress = 0, message = 'Render dilanjutkan setelah worker aktif' WHERE status = 'rendering'"
+            )
+            interrupted_cancellations = connection.execute(
+                "SELECT id FROM jobs WHERE status = 'cancelling'"
+            ).fetchall()
+            for interrupted in interrupted_cancellations:
+                stopped_at = time.time()
+                connection.execute(
+                    "UPDATE jobs SET status = 'cancelled', progress = 0, message = 'Render dibatalkan setelah worker berhenti', finished_at = ?, expires_at = ? WHERE id = ?",
+                    (stopped_at, stopped_at + 86400, interrupted["id"]),
+                )
+                enqueue_webhook_event(connection, interrupted["id"], "finished", stopped_at)
 
 
 def job_dir(job_id: str) -> Path:
