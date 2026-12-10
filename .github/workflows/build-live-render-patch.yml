@@ -7,6 +7,7 @@ on:
       - "server/app.py"
       - "server/renderer.py"
       - "server/worker.py"
+      - "Dockerfile"
       - "web/app.js"
       - "web/index.html"
       - "web/styles.css"
@@ -33,6 +34,7 @@ jobs:
           mkdir -p dist/MotionForge-Live-Render-Upgrade/server
           mkdir -p dist/MotionForge-Live-Render-Upgrade/web
           cp server/app.py server/renderer.py server/worker.py dist/MotionForge-Live-Render-Upgrade/server/
+          cp Dockerfile dist/MotionForge-Live-Render-Upgrade/
           cp web/app.js web/index.html web/styles.css dist/MotionForge-Live-Render-Upgrade/web/
           cat > dist/MotionForge-Live-Render-Upgrade/README-PATCH.txt <<'EOF'
           MotionForge - Render Stop + Discord Reports Patch
@@ -41,6 +43,7 @@ jobs:
           - server/app.py
           - server/renderer.py
           - server/worker.py
+          - Dockerfile
           - web/app.js
           - web/index.html
           - web/styles.css
@@ -80,6 +83,7 @@ jobs:
           - Browser timezone is sent to the API; WIB is always Asia/Jakarta.
           - The render worker remains network_mode: none. The API sends reports from
             a SQLite outbox, so webhook secrets never enter frontend code.
+          - Dockerfile installs tzdata to support browser-local and Asia/Jakarta time.
           - Webhook URLs are read only from backend environment variables.
 
           Notes:
