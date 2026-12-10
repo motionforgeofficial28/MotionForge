@@ -152,11 +152,16 @@ def render_video(
             page.wait_for_timeout(250)
             if cancel_check:
                 cancel_check()
-            page.evaluate("""() => {
-                document.getAnimations({subtree: true}).forEach(animation => {
-                    try { animation.pause(); animation.currentTime = 0; } catch (_) {}
-                });
-            }""")
+            try:
+                page.evaluate("""() => {
+                    document.getAnimations({subtree: true}).forEach(animation => {
+                        try { animation.pause(); animation.currentTime = 0; } catch (_) {}
+                    });
+                }""")
+            except Exception:
+                if cancel_check:
+                    cancel_check()
+                raise
             progress(7, "Browser siap · mengambil frame")
 
             ffmpeg = subprocess.Popen(
@@ -172,11 +177,16 @@ def render_video(
                     if cancel_check:
                         cancel_check()
                     timestamp_ms = (frame_index / fps) * 1000.0
-                    page.evaluate("""(timestamp) => {
-                        document.getAnimations({subtree: true}).forEach(animation => {
-                            try { animation.currentTime = timestamp; } catch (_) {}
-                        });
-                    }""", timestamp_ms)
+                    try:
+                        page.evaluate("""(timestamp) => {
+                            document.getAnimations({subtree: true}).forEach(animation => {
+                                try { animation.currentTime = timestamp; } catch (_) {}
+                            });
+                        }""", timestamp_ms)
+                    except Exception:
+                        if cancel_check:
+                            cancel_check()
+                        raise
                     try:
                         frame = page.screenshot(type="jpeg", quality=88, animations="allow", timeout=12000)
                     except Exception:
