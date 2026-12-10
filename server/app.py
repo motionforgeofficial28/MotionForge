@@ -485,8 +485,9 @@ async def worker_loop() -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    global _worker_task, _heartbeat_task
+    global _worker_task, _heartbeat_task, _webhook_task
     init_db()
+    _webhook_task = asyncio.create_task(webhook_dispatcher_loop())
     if RUN_WORKER:
         _worker_task = asyncio.create_task(worker_loop())
         _heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
@@ -494,8 +495,8 @@ async def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global _worker_task, _heartbeat_task
-    for task in (_worker_task, _heartbeat_task):
+    global _worker_task, _heartbeat_task, _webhook_task
+    for task in (_worker_task, _heartbeat_task, _webhook_task):
         if task:
             task.cancel()
             try:
@@ -546,6 +547,7 @@ async def create_job(
     settings: str = Form(...),
     soundtrack: UploadFile | None = File(default=None),
     turnstile_token: str | None = Form(default=None),
+    client_timezone: str = Form(default="Asia/Jakarta"),
 ):
     verify_origin(request)
     remote_ip = request.client.host if request.client else "unknown"
@@ -564,6 +566,12 @@ async def create_job(
         raise HTTPException(status_code=422, detail="Resolusi tidak didukung.")
     if parsed.fps not in FPS_OPTIONS:
         raise HTTPException(status_code=422, detail="Framerate tidak didukung.")
+
+    timezone_name = (client_timezone or "Asia/Jakarta").strip()[:64]
+    try:
+        ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        timezone_name = "Asia/Jakarta"
 
     job_id = uuid.uuid4().hex
     folder = job_dir(job_id)
@@ -603,15 +611,35 @@ async def create_job(
             raise HTTPException(status_code=422, detail="Total durasi fade soundtrack tidak boleh melebihi durasi video.")
 
         with db() as connection:
-            queued = connection.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','rendering')").fetchone()[0]
+            connection.execute("BEGIN IMMEDIATE")
+            queued = connection.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','rendering','cancelling')"
+            ).fetchone()[0]
             if queued >= MAX_QUEUE_SIZE:
                 raise HTTPException(status_code=429, detail="Antrean sedang penuh. Coba lagi beberapa saat.")
             now = time.time()
             connection.execute(
-                """INSERT INTO jobs (id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
-                (job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(), str(html_path), str(audio_path) if audio_path else None, remote_ip),
+                "INSERT OR IGNORE INTO job_counters (name, value) VALUES ('user_number', 0)"
             )
+            connection.execute(
+                "UPDATE job_counters SET value = value + 1 WHERE name = 'user_number'"
+            )
+            user_number = connection.execute(
+                "SELECT value FROM job_counters WHERE name = 'user_number'"
+            ).fetchone()[0]
+            queue_number = queued + 1
+            connection.execute(
+                """INSERT INTO jobs (
+                    id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip,
+                    user_number,queue_number,client_timezone
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(),
+                    str(html_path), str(audio_path) if audio_path else None, remote_ip,
+                    user_number, queue_number, timezone_name,
+                ),
+            )
+            enqueue_webhook_event(connection, job_id, "queued", now)
     except Exception:
         remove_job_files(job_id)
         raise
@@ -638,28 +666,38 @@ async def cancel_job(job_id: str):
         if row["status"] in {"done", "failed", "cancelled"}:
             return public_job(row)
         if row["status"] == "queued":
+            cancelled_at = time.time()
             connection.execute(
                 "UPDATE jobs SET status = 'cancelled', message = 'Render dibatalkan', finished_at = ?, expires_at = ? WHERE id = ?",
-                (time.time(), time.time() + 86400, job_id),
+                (cancelled_at, cancelled_at + 86400, job_id),
             )
-            queued_cancelled = True
-        else:
+            enqueue_webhook_event(connection, job_id, "finished", cancelled_at)
+        elif row["status"] == "rendering":
             connection.execute(
                 "UPDATE jobs SET status = 'cancelling', message = 'Membatalkan render…' WHERE id = ?",
                 (job_id,),
             )
-            queued_cancelled = False
-    if queued_cancelled:
-        remove_job_files(job_id)
+        elif row["status"] == "cancelling":
+            pass
     with db() as connection:
         updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return public_job(updated)
 
 
 def delete_downloaded_job(job_id: str) -> None:
-    remove_job_files(job_id)
+    should_remove_files = False
     with db() as connection:
-        connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        pending = connection.execute(
+            "SELECT COUNT(*) FROM webhook_outbox WHERE job_id = ? AND sent_at IS NULL AND attempts < ?",
+            (job_id, MAX_WEBHOOK_ATTEMPTS),
+        ).fetchone()[0]
+        if pending:
+            connection.execute("UPDATE jobs SET cleanup_requested = 1 WHERE id = ?", (job_id,))
+        else:
+            connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            should_remove_files = True
+    if should_remove_files:
+        remove_job_files(job_id)
 
 
 @app.get("/api/jobs/{job_id}/download")
