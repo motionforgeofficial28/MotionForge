@@ -58,7 +58,7 @@
       reducedPreview: 'Live preview · browser resolution', start: 'Start', stop: 'Stop', restart: 'Restart', refreshPreview: 'Refresh preview',
       renderSettings: 'Render settings', renderSettingsSubtitle: 'Define your MP4 output.', orientation: 'Orientation', outputFrame: 'OUTPUT FRAME',
       resolution: 'Resolution', frameRate: 'Frame rate', duration: 'Duration', seconds: 'SECONDS', followAudio: 'Follow soundtrack',
-      durationHint: 'Choose a duration between 1 and 120 seconds.', soundtrack: 'Soundtrack', optional: 'OPTIONAL', uploadMp3: 'Upload MP3 file',
+      durationHint: 'Choose a duration between 1 and 600 seconds.', soundtrack: 'Soundtrack', optional: 'OPTIONAL', uploadMp3: 'Upload MP3 file',
       uploadHint: 'MP3 only · maximum 30 MB', browse: 'Browse', volume: 'Volume', audioFadeIn: 'Audio fade in', audioFadeOut: 'Audio fade out',
       videoFade: 'Video fade', fadeAnimation: 'ANIMATION', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimated time adapts to your output settings.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed in queue order.',
@@ -437,9 +437,9 @@
     const audioFadeIn = Math.max(0, Number($('#audioFadeIn').value) || 0);
     const audioFadeOut = Math.max(0, Number($('#audioFadeOut').value) || 0);
     let message = '';
-    if (!(duration >= 1 && duration <= maxDuration)) message = t('durationRange').replace('120', String(maxDuration));
+    if (!(duration >= 1 && duration <= maxDuration)) message = t('durationRange').replace('600', String(maxDuration));
     else if (videoFadeIn + videoFadeOut > duration || audioFadeIn + audioFadeOut > duration) message = t('fadeRange');
-    $('#durationHint').textContent = message || t('durationHint').replace('120', String(maxDuration));
+    $('#durationHint').textContent = message || t('durationHint').replace('600', String(maxDuration));
     $('#durationHint').classList.toggle('validation-error', Boolean(message));
     if (showMessage && message) showToast(message, true);
     return !message;
@@ -776,7 +776,8 @@
       if (!health.ok) throw new Error('API unhealthy');
       serverConfig = config;
       setServerStatus('online', t('connected'));
-      $('#durationInput').max = String(config.max_duration_seconds || 120);
+      $('#durationInput').max = String(config.max_duration_seconds || 600);
+      validateSettings(false);
       if (config.turnstile_required) {
         if (config.turnstile_site_key) loadTurnstile(config.turnstile_site_key);
         else showToast(t('antiBotMissing'), true);
