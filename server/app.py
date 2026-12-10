@@ -284,6 +284,20 @@ def enforce_submission_rate(ip: str) -> None:
     timestamps.append(now)
 
 
+def estimate_render_seconds(settings_json: str) -> float:
+    """Rough single-job estimate; the browser recalibrates it from live progress."""
+    try:
+        settings = json.loads(settings_json)
+        duration = max(1.0, float(settings.get("duration", 10)))
+        fps = max(15, min(120, int(settings.get("fps", 30))))
+        resolution = int(settings.get("resolution", 1080))
+        pixel_scale = (resolution / 720) ** 2
+        frames = math.ceil(duration * fps)
+        return round(max(15.0, 8.0 + frames * pixel_scale * 0.10), 1)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return 60.0
+
+
 def public_job(row: sqlite3.Row | dict) -> dict:
     with db() as connection:
         position = 0
@@ -299,6 +313,9 @@ def public_job(row: sqlite3.Row | dict) -> dict:
         "message": row["message"],
         "queue_position": position,
         "created_at": row["created_at"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"],
+        "estimated_total_seconds": estimate_render_seconds(row["settings_json"]),
         "expires_at": row["expires_at"],
     }
     if row["status"] == "done":
@@ -308,7 +325,6 @@ def public_job(row: sqlite3.Row | dict) -> dict:
     if row["status"] == "failed":
         payload["error"] = row["error"] or "Render gagal."
     return payload
-
 
 def render_claimed_job(job: dict) -> None:
     job_id = job["id"]
