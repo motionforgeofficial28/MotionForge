@@ -152,7 +152,13 @@ def render_video(
                         fraction = (frame_index + 1) / frame_count
                         progress(8 + fraction * 78, f"Merender frame {frame_index + 1:,}/{frame_count:,}")
                 ffmpeg.stdin.close()
-                return_code = ffmpeg.wait(timeout=max(180, int(duration * 35)))
+                encode_deadline = time.monotonic() + max(180, int(duration * 35))
+                while ffmpeg.poll() is None:
+                    progress(86, "Menyusun video sementara")
+                    if time.monotonic() > encode_deadline:
+                        raise TimeoutError("Waktu penyusunan video sementara habis.")
+                    time.sleep(1)
+                return_code = ffmpeg.returncode
                 if return_code != 0:
                     ffmpeg_error_file.seek(0)
                     detail = ffmpeg_error_file.read().decode("utf-8", "replace")[-1800:]
