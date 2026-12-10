@@ -149,6 +149,8 @@
   const notifiedJobStates = new Set();
   let toastTimer = null;
   let pollTimer = null;
+  const liveRenderStates = new Map();
+  let liveRenderTimer = null;
 
   const t = (key) => translations[language]?.[key] || translations.en[key] || key;
   const formatBytes = (bytes) => {
@@ -449,34 +451,153 @@
     else removeStorage('motionforge-current-job');
   }
 
+  function formatRenderClock(seconds) {
+    const total = Math.max(0, Math.ceil(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const remainder = total % 60;
+    const mm = String(minutes).padStart(2, '0');
+    const ss = String(remainder).padStart(2, '0');
+    return hours > 0 ? String(hours).padStart(2, '0') + ':' + mm + ':' + ss : mm + ':' + ss;
+  }
+
+  function observeRenderProgress(job) {
+    const id = String(job.id || '');
+    if (!id) return null;
+
+    const now = Date.now();
+    const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
+    const startedAt = Number(job.started_at || job.created_at || 0);
+    const estimatedTotal = Math.max(15, Number(job.estimated_total_seconds) || 60);
+    let state = liveRenderStates.get(id);
+
+    if (!state) {
+      state = { startedAt, estimatedTotal, lastProgress: -1, samples: [], deadline: null };
+      liveRenderStates.set(id, state);
+    }
+
+    if (startedAt > 0) state.startedAt = startedAt;
+    state.estimatedTotal = estimatedTotal;
+
+    if (state.lastProgress < 0) {
+      state.samples.push({ at: now, progress });
+      state.lastProgress = progress;
+      state.deadline = now + Math.max(5, estimatedTotal * (1 - progress / 100)) * 1000;
+      return state;
+    }
+
+    if (progress > state.lastProgress + 0.01) {
+      state.samples.push({ at: now, progress });
+      state.samples = state.samples.filter((sample) => now - sample.at <= 25000).slice(-12);
+
+      // After a few real progress samples, use observed speed instead of only the initial estimate.
+      const oldestUseful = state.samples.find((sample) =>
+        now - sample.at >= 5000 && progress - sample.progress >= 1.5
+      );
+
+      if (oldestUseful && progress >= 8) {
+        const elapsed = (now - oldestUseful.at) / 1000;
+        const rate = (progress - oldestUseful.progress) / Math.max(1, elapsed);
+        if (Number.isFinite(rate) && rate > 0.015) {
+          const measuredRemaining = Math.max(5, (100 - progress) / rate);
+          const cap = Math.max(180, estimatedTotal * 4);
+          const adjustedRemaining = Math.min(measuredRemaining, cap);
+          const previousRemaining = state.deadline
+            ? Math.max(0, (state.deadline - now) / 1000)
+            : adjustedRemaining;
+          const blendedRemaining = previousRemaining > 0
+            ? previousRemaining * 0.35 + adjustedRemaining * 0.65
+            : adjustedRemaining;
+          state.deadline = now + blendedRemaining * 1000;
+        }
+      }
+
+      state.lastProgress = progress;
+    }
+
+    return state;
+  }
+
+  function updateLiveRenderTimes() {
+    const elements = document.querySelectorAll('[data-live-job-id]');
+    const now = Date.now();
+    const idLanguage = language === 'id';
+
+    elements.forEach((element) => {
+      const state = liveRenderStates.get(element.dataset.liveJobId);
+      if (!state) return;
+
+      const elapsed = Math.max(0, (now - state.startedAt * 1000) / 1000);
+      const remaining = state.deadline ? Math.ceil((state.deadline - now) / 1000) : null;
+      if (remaining !== null && remaining > 0) {
+        element.textContent = (idLanguage ? 'Berjalan ' : 'Elapsed ') +
+          formatRenderClock(elapsed) + (idLanguage ? ' · Sisa ~' : ' · Left ~') +
+          formatRenderClock(remaining);
+        element.classList.remove('job-live-overdue');
+      } else {
+        element.textContent = (idLanguage ? 'Berjalan ' : 'Elapsed ') +
+          formatRenderClock(elapsed) + (idLanguage
+            ? ' · Melebihi estimasi, masih diproses'
+            : ' · Taking longer than estimated');
+        element.classList.add('job-live-overdue');
+      }
+    });
+  }
+
   function renderQueueCards(jobs = []) {
     const body = $('#queueBody');
     cachedJobs = jobs;
     if (!jobs.length) {
-      body.innerHTML = `<div class="queue-empty"><span class="queue-empty-icon">≋</span><span>${t('queueEmpty')}</span></div>`;
+      body.innerHTML = '<div class="queue-empty"><span class="queue-empty-icon">≋</span><span>' +
+        t('queueEmpty') + '</span></div>';
+      updateLiveRenderTimes();
       return;
     }
+
     body.innerHTML = jobs.map((job) => {
       const statusText = t(job.status);
       const statusClass = job.status === 'failed' ? 'failed' : '';
       let meta = job.message || t('renderWaiting');
-      if (job.status === 'queued') meta = `${t('queuePosition')}: ${job.queue_position || 1}`;
-      if (job.status === 'rendering') meta = `${Math.round(Number(job.progress) || 0)}% · ${job.message || t('renderProgress')}`;
+      if (job.status === 'queued') meta = t('queuePosition') + ': ' + (job.queue_position || 1);
+      if (job.status === 'rendering') meta = Math.round(Number(job.progress) || 0) + '% · ' + (job.message || t('renderProgress'));
       if (job.status === 'done') meta = t('mp4Ready');
+
       const progress = Number(job.progress) || 0;
-      const error = job.status === 'failed' ? `<div class="job-error">${escapeHtml(job.error || t('renderFailed'))}</div>` : '';
-      const download = job.status === 'done'
-        ? `<button class="download-button" type="button" data-download-id="${escapeHtml(job.id)}">↓ &nbsp; ${t('downloadMp4')}</button>`
+      const error = job.status === 'failed'
+        ? '<div class="job-error">' + escapeHtml(job.error || t('renderFailed')) + '</div>'
         : '';
-      return `<div class="job-card">
-        <div class="job-card-top"><span class="job-name">MotionForge-${escapeHtml(String(job.id).slice(0, 8))}.mp4</span><span class="job-status ${statusClass}">${escapeHtml(statusText)}</span></div>
-        <div class="job-meta">${escapeHtml(meta)}</div>
-        <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, progress))}%"></div></div>
-        ${error}${download}</div>`;
+      const download = job.status === 'done'
+        ? '<button class="download-button" type="button" data-download-id="' + escapeHtml(job.id) + '">↓ &nbsp; ' + t('downloadMp4') + '</button>'
+        : '';
+
+      let liveTime = '';
+      if (job.status === 'rendering') {
+        observeRenderProgress(job);
+        liveTime = '<div class="job-live-time" data-live-job-id="' + escapeHtml(job.id) + '"></div>';
+      } else if (job.status === 'done' && Number(job.started_at) > 0 && Number(job.finished_at) >= Number(job.started_at)) {
+        const actualSeconds = Number(job.finished_at) - Number(job.started_at);
+        liveTime = '<div class="job-live-time job-live-finished">' +
+          (language === 'id' ? 'Waktu render aktual: ' : 'Actual render time: ') +
+          formatRenderClock(actualSeconds) + '</div>';
+        liveRenderStates.delete(String(job.id));
+      } else if (job.status === 'failed') {
+        liveRenderStates.delete(String(job.id));
+      }
+
+      return '<div class="job-card">' +
+        '<div class="job-card-top"><span class="job-name">MotionForge-' + escapeHtml(String(job.id).slice(0, 8)) +
+        '.mp4</span><span class="job-status ' + statusClass + '">' + escapeHtml(statusText) + '</span></div>' +
+        '<div class="job-meta">' + escapeHtml(meta) + '</div>' + liveTime +
+        '<div class="progress-track"><div class="progress-fill" style="width:' +
+        Math.max(0, Math.min(100, progress)) + '%"></div></div>' + error + download + '</div>';
     }).join('');
+
     body.querySelectorAll('[data-download-id]').forEach((button) => {
       button.addEventListener('click', () => downloadJob(button.dataset.downloadId, button));
     });
+
+    if (!liveRenderTimer) liveRenderTimer = window.setInterval(updateLiveRenderTimes, 1000);
+    updateLiveRenderTimes();
   }
 
   function escapeHtml(value) {
