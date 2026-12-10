@@ -17,3 +17,9 @@
 .job-live-time.job-live-overdue::before{background:#f0c28b;box-shadow:none}
 .job-live-time.job-live-finished::before{background:#a9ef67;animation:none}
 @keyframes job-live-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+
+.job-card-actions{display:flex;align-items:center;gap:7px}
+.cancel-job-button{display:grid;place-items:center;width:22px;height:22px;padding:0;border:1px solid rgba(255,125,132,.3);border-radius:5px;background:rgba(255,125,132,.08);color:#ff9da2;font:700 16px/1 var(--font);cursor:pointer;transition:background .15s,border-color .15s}
+.cancel-job-button:hover{background:rgba(255,125,132,.2);border-color:rgba(255,125,132,.65)}
+.cancel-job-button:disabled{opacity:.45;cursor:wait}
