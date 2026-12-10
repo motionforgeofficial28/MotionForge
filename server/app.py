@@ -10,8 +10,10 @@ import time
 import uuid
 import math
 from collections import defaultdict, deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Iterator, Literal
 
 import httpx
@@ -44,6 +46,14 @@ ALLOWED_ORIGINS = {
         "https://motionforgeofficial28.github.io,http://localhost:5500,http://127.0.0.1:5500",
     ).split(",") if item.strip()
 }
+
+DISCORD_WEBHOOKS = {
+    "queued": os.getenv("DISCORD_WEBHOOK_QUEUED", "").strip(),
+    "rendering": os.getenv("DISCORD_WEBHOOK_RENDERING", "").strip(),
+    "finished": os.getenv("DISCORD_WEBHOOK_FINISHED", "").strip(),
+}
+WIB_ZONE = ZoneInfo("Asia/Jakarta")
+MAX_WEBHOOK_ATTEMPTS = 8
 
 RESOLUTIONS = {"480", "720", "1080", "1440", "2160"}
 FPS_OPTIONS = set(range(15, 121))
@@ -113,7 +123,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Turnstile-Token"],
     max_age=600,
 )
@@ -121,6 +131,7 @@ app.add_middleware(
 _ip_submissions: dict[str, deque[float]] = defaultdict(deque)
 _worker_task: asyncio.Task | None = None
 _heartbeat_task: asyncio.Task | None = None
+_webhook_task: asyncio.Task | None = None
 
 
 @contextmanager
