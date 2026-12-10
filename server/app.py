@@ -31,7 +31,6 @@ MAX_HTML_BYTES = int(os.getenv("MAX_HTML_BYTES", "524288"))
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(30 * 1024 * 1024)))
 MAX_DURATION_SECONDS = 600
 MAX_QUEUE_SIZE = int(os.getenv("MAX_QUEUE_SIZE", "12"))
-MAX_QUEUE_SIZE = int(os.getenv("MAX_QUEUE_SIZE", "12"))
 MAX_JOBS_PER_IP_HOUR = int(os.getenv("MAX_JOBS_PER_IP_HOUR", "12"))
 REQUIRE_TURNSTILE = os.getenv("REQUIRE_TURNSTILE", "true").lower() == "true"
 RUN_WORKER = os.getenv("RUN_WORKER", "true").lower() == "true"
@@ -242,7 +241,7 @@ def claim_next_job():
 
 def finish_job(job_id: str, status: str, message: str, error: str | None = None) -> None:
     now = time.time()
-    expiry = now + 86400 if status in {"done", "failed"} else None
+    expiry = now + 86400 if status in {"done", "failed", "cancelled"} else None
     with db() as connection:
         connection.execute(
             "UPDATE jobs SET status = ?, progress = ?, message = ?, error = ?, finished_at = ?, expires_at = ? WHERE id = ?",
