@@ -93,7 +93,7 @@
       reducedPreview: 'Preview langsung · resolusi browser', start: 'Mulai', stop: 'Stop', restart: 'Ulangi', refreshPreview: 'Refresh preview',
       renderSettings: 'Pengaturan render', renderSettingsSubtitle: 'Atur hasil akhir MP4.', orientation: 'Orientasi', outputFrame: 'FRAME OUTPUT',
       resolution: 'Resolusi', frameRate: 'Frame rate', duration: 'Durasi', seconds: 'DETIK', followAudio: 'Ikuti soundtrack',
-      durationHint: 'Atur durasi antara 1 sampai 120 detik.', soundtrack: 'Soundtrack', optional: 'OPSIONAL', uploadMp3: 'Upload file MP3',
+      durationHint: 'Atur durasi antara 1 sampai 600 detik.', soundtrack: 'Soundtrack', optional: 'OPSIONAL', uploadMp3: 'Upload file MP3',
       uploadHint: 'Hanya MP3 · maksimum 30 MB', browse: 'Pilih file', volume: 'Volume', audioFadeIn: 'Fade in audio', audioFadeOut: 'Fade out audio',
       videoFade: 'Fade video', fadeAnimation: 'ANIMASI', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimasi waktu disesuaikan dengan pengaturan video.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses sesuai urutan antrean.',
