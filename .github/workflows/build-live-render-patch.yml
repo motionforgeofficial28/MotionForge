@@ -8,6 +8,7 @@ on:
       - "server/renderer.py"
       - "server/worker.py"
       - "Dockerfile"
+      - "docker-compose.yml"
       - "web/app.js"
       - "web/index.html"
       - "web/styles.css"
@@ -34,7 +35,7 @@ jobs:
           mkdir -p dist/MotionForge-Live-Render-Upgrade/server
           mkdir -p dist/MotionForge-Live-Render-Upgrade/web
           cp server/app.py server/renderer.py server/worker.py dist/MotionForge-Live-Render-Upgrade/server/
-          cp Dockerfile dist/MotionForge-Live-Render-Upgrade/
+          cp Dockerfile docker-compose.yml dist/MotionForge-Live-Render-Upgrade/
           cp web/app.js web/index.html web/styles.css dist/MotionForge-Live-Render-Upgrade/web/
           cat > dist/MotionForge-Live-Render-Upgrade/README-PATCH.txt <<'EOF'
           MotionForge - Render Stop + Discord Reports Patch
@@ -44,6 +45,7 @@ jobs:
           - server/renderer.py
           - server/worker.py
           - Dockerfile
+          - docker-compose.yml
           - web/app.js
           - web/index.html
           - web/styles.css
@@ -65,7 +67,8 @@ jobs:
              docker compose down
           2. Extract this ZIP.
           3. Copy the server and web folders into the existing MotionForge project
-             folder, allowing file replacement.
+             folder, allowing file replacement. Also copy Dockerfile and
+             docker-compose.yml to the project root, allowing replacement.
           4. Edit .env and add the three regenerated webhook URLs shown above.
           5. From PowerShell at the project root, run:
              docker compose build --no-cache motionforge-api motionforge-worker
@@ -81,8 +84,10 @@ jobs:
             FPS, orientation, duration, video fade in/out, browser-local time, and WIB.
           - source.html and optional soundtrack.mp3 are attached to each report.
           - Browser timezone is sent to the API; WIB is always Asia/Jakarta.
-          - The render worker remains network_mode: none. The API sends reports from
-            a SQLite outbox, so webhook secrets never enter frontend code.
+          - The render worker remains network_mode: none and does not receive
+            .env secrets. Only the API container holds and uses webhook tokens.
+          - The API sends reports from a SQLite outbox; webhook secrets never
+            enter frontend code or the isolated render worker.
           - Dockerfile installs tzdata to support browser-local and Asia/Jakarta time.
           - Webhook URLs are read only from backend environment variables.
 
