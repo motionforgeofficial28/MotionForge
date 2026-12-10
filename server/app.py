@@ -703,7 +703,7 @@ async def worker_loop() -> None:
 @app.on_event("startup")
 async def startup() -> None:
     global _worker_task, _heartbeat_task, _webhook_task
-    init_db()
+    init_db(recover_interrupted=RUN_WORKER)
     _webhook_task = asyncio.create_task(webhook_dispatcher_loop())
     if RUN_WORKER:
         _worker_task = asyncio.create_task(worker_loop())
