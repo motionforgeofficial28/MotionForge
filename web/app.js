@@ -73,7 +73,8 @@
       renderSubmitted: 'Your render has been added to the queue.', renderFailed: 'Could not submit this render.',
       serverConfigMissing: 'Rendering is currently unavailable. Please try again later.',
       antiBotMissing: 'Anti-bot verification is required. Configure the public and secret Turnstile keys.',
-      needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 120 seconds.',
+      needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 600 seconds.',
+      cancelJob: 'Cancel render', cancelling: 'Cancelling…', cancelled: 'Cancelled',
       fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the rendering limits.',
       refreshPage: 'Refresh the page to submit another job after downloading.',
       mp4Ready: 'Your MP4 is ready. Download it within 24 hours.',
@@ -107,7 +108,8 @@
       renderSubmitted: 'Render berhasil dimasukkan ke antrean.', renderFailed: 'Render gagal dikirim.',
       serverConfigMissing: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       antiBotMissing: 'Verifikasi anti-bot wajib aktif. Atur public key dan secret key Turnstile.',
-      needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 120 detik.',
+      needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 600 detik.',
+      cancelJob: 'Batalkan render', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan',
       fadeRange: 'Total durasi fade tidak boleh melebihi durasi video.',
       frameLimit: 'Kombinasi FPS dan durasi melewati batas render.',
       refreshPage: 'Refresh halaman untuk mengirim job lain setelah download.',
@@ -429,15 +431,13 @@
   function validateSettings(showMessage = true) {
     const duration = Number($('#durationInput').value);
     const fps = Number($('#fpsSelect').value);
-    const maxDuration = serverConfig?.max_duration_seconds || 120;
-    const maxFrames = serverConfig?.max_total_frames || 3600;
+    const maxDuration = serverConfig?.max_duration_seconds || 600;
     const videoFadeIn = Math.max(0, Number($('#videoFadeIn').value) || 0);
     const videoFadeOut = Math.max(0, Number($('#videoFadeOut').value) || 0);
     const audioFadeIn = Math.max(0, Number($('#audioFadeIn').value) || 0);
     const audioFadeOut = Math.max(0, Number($('#audioFadeOut').value) || 0);
     let message = '';
     if (!(duration >= 1 && duration <= maxDuration)) message = t('durationRange').replace('120', String(maxDuration));
-    else if (Math.ceil(duration * fps) > maxFrames) message = t('frameLimit');
     else if (videoFadeIn + videoFadeOut > duration || audioFadeIn + audioFadeOut > duration) message = t('fadeRange');
     $('#durationHint').textContent = message || t('durationHint').replace('120', String(maxDuration));
     $('#durationHint').classList.toggle('validation-error', Boolean(message));
@@ -528,7 +528,12 @@
       if (!state) return;
 
       const elapsed = Math.max(0, (now - state.startedAt * 1000) / 1000);
-      const remaining = state.deadline ? Math.ceil((state.deadline - now) / 1000) : null;
+      let remaining = state.deadline ? Math.ceil((state.deadline - now) / 1000) : null;
+      if (remaining !== null && remaining <= 0) {
+        state.extensions = (state.extensions || 0) + 60;
+        state.deadline = now + 60000;
+        remaining = 60;
+      }
       if (remaining !== null && remaining > 0) {
         element.textContent = (idLanguage ? 'Berjalan ' : 'Elapsed ') +
           formatRenderClock(elapsed) + (idLanguage ? ' · Sisa ~' : ' · Left ~') +
@@ -555,8 +560,9 @@
     }
 
     body.innerHTML = jobs.map((job) => {
-      const statusText = t(job.status);
-      const statusClass = job.status === 'failed' ? 'failed' : '';
+      const statusText = job.status === 'cancelling' ? t('cancelling')
+        : job.status === 'cancelled' ? t('cancelled') : t(job.status);
+      const statusClass = ['failed', 'cancelled'].includes(job.status) ? 'failed' : '';
       let meta = job.message || t('renderWaiting');
       if (job.status === 'queued') meta = t('queuePosition') + ': ' + (job.queue_position || 1);
       if (job.status === 'rendering') meta = Math.round(Number(job.progress) || 0) + '% · ' + (job.message || t('renderProgress'));
@@ -568,6 +574,11 @@
         : '';
       const download = job.status === 'done'
         ? '<button class="download-button" type="button" data-download-id="' + escapeHtml(job.id) + '">↓ &nbsp; ' + t('downloadMp4') + '</button>'
+        : '';
+      const cancel = ['queued', 'rendering', 'cancelling'].includes(job.status)
+        ? '<button class="cancel-job-button" type="button" data-cancel-id="' + escapeHtml(job.id) +
+          '" aria-label="' + t('cancelJob') + '" title="' + t('cancelJob') + '"' +
+          (job.status === 'cancelling' ? ' disabled' : '') + '>×</button>'
         : '';
 
       let liveTime = '';
@@ -586,7 +597,8 @@
 
       return '<div class="job-card">' +
         '<div class="job-card-top"><span class="job-name">MotionForge-' + escapeHtml(String(job.id).slice(0, 8)) +
-        '.mp4</span><span class="job-status ' + statusClass + '">' + escapeHtml(statusText) + '</span></div>' +
+        '.mp4</span><span class="job-card-actions"><span class="job-status ' + statusClass + '">' + escapeHtml(statusText) +
+        '</span>' + cancel + '</span></div>' +
         '<div class="job-meta">' + escapeHtml(meta) + '</div>' + liveTime +
         '<div class="progress-track"><div class="progress-fill" style="width:' +
         Math.max(0, Math.min(100, progress)) + '%"></div></div>' + error + download + '</div>';
@@ -594,6 +606,9 @@
 
     body.querySelectorAll('[data-download-id]').forEach((button) => {
       button.addEventListener('click', () => downloadJob(button.dataset.downloadId, button));
+    });
+    body.querySelectorAll('[data-cancel-id]').forEach((button) => {
+      button.addEventListener('click', () => cancelJob(button.dataset.cancelId, button));
     });
 
     if (!liveRenderTimer) liveRenderTimer = window.setInterval(updateLiveRenderTimes, 1000);
@@ -641,6 +656,19 @@
     const validJobs = results.filter((item) => item.job).map((item) => item.job);
     renderQueueCards(validJobs);
     await refreshQueueCount();
+  }
+
+  async function cancelJob(jobId, button = null) {
+    if (!jobId || (button && button.disabled)) return;
+    if (button) button.disabled = true;
+    try {
+      await apiRequest('/api/jobs/' + encodeURIComponent(jobId), { method: 'DELETE' });
+      showToast(language === 'id' ? 'Permintaan pembatalan render dikirim.' : 'Render cancellation requested.');
+      await pollTrackedJobs();
+    } catch (error) {
+      showToast(error.message || t('cancelJob'), true);
+      if (button) button.disabled = false;
+    }
   }
 
   async function downloadJob(jobId, button = null) {
