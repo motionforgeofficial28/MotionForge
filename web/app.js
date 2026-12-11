@@ -715,6 +715,7 @@
     const form = new FormData();
     form.append('html', html);
     form.append('settings', JSON.stringify(settings));
+    form.append('client_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta');
     if (selectedAudio) form.append('soundtrack', selectedAudio, selectedAudio.name);
     if (turnstileToken) form.append('turnstile_token', turnstileToken);
     $('#renderBtn').disabled = true;

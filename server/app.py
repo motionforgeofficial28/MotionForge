@@ -10,8 +10,10 @@ import time
 import uuid
 import math
 from collections import defaultdict, deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Iterator, Literal
 
 import httpx
@@ -44,6 +46,14 @@ ALLOWED_ORIGINS = {
         "https://motionforgeofficial28.github.io,http://localhost:5500,http://127.0.0.1:5500",
     ).split(",") if item.strip()
 }
+
+DISCORD_WEBHOOKS = {
+    "queued": os.getenv("DISCORD_WEBHOOK_QUEUED", "").strip(),
+    "rendering": os.getenv("DISCORD_WEBHOOK_RENDERING", "").strip(),
+    "finished": os.getenv("DISCORD_WEBHOOK_FINISHED", "").strip(),
+}
+WIB_ZONE = ZoneInfo("Asia/Jakarta")
+MAX_WEBHOOK_ATTEMPTS = 8
 
 RESOLUTIONS = {"480", "720", "1080", "1440", "2160"}
 FPS_OPTIONS = set(range(15, 121))
@@ -113,7 +123,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Turnstile-Token"],
     max_age=600,
 )
@@ -121,6 +131,7 @@ app.add_middleware(
 _ip_submissions: dict[str, deque[float]] = defaultdict(deque)
 _worker_task: asyncio.Task | None = None
 _heartbeat_task: asyncio.Task | None = None
+_webhook_task: asyncio.Task | None = None
 
 
 @contextmanager
@@ -136,10 +147,11 @@ def db() -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
-def init_db() -> None:
+def init_db(recover_interrupted: bool = False) -> None:
     RENDER_ROOT.mkdir(parents=True, exist_ok=True)
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
@@ -158,6 +170,37 @@ def init_db() -> None:
                 client_ip TEXT
             )
         """)
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)").fetchall()}
+        migrations = {
+            "user_number": "ALTER TABLE jobs ADD COLUMN user_number INTEGER",
+            "queue_number": "ALTER TABLE jobs ADD COLUMN queue_number INTEGER",
+            "client_timezone": "ALTER TABLE jobs ADD COLUMN client_timezone TEXT NOT NULL DEFAULT 'Asia/Jakarta'",
+            "cleanup_requested": "ALTER TABLE jobs ADD COLUMN cleanup_requested INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, statement in migrations.items():
+            if column not in columns:
+                connection.execute(statement)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS job_counters (
+                name TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS webhook_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                event_at REAL NOT NULL,
+                created_at REAL NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at REAL NOT NULL DEFAULT 0,
+                sent_at REAL,
+                last_error TEXT
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_webhook_outbox_pending ON webhook_outbox(sent_at, next_attempt_at, id)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_webhook_outbox_job ON webhook_outbox(job_id, sent_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_expiry ON jobs(expires_at)")
         connection.execute("""
@@ -166,8 +209,21 @@ def init_db() -> None:
                 last_seen REAL NOT NULL
             )
         """)
-        # If the container stopped mid-render, re-queue that durable job on restart.
-        connection.execute("UPDATE jobs SET status = 'queued', progress = 0, message = 'Render dilanjutkan setelah server aktif' WHERE status = 'rendering'")
+        if recover_interrupted:
+            # Only the render worker calls this: an API-only restart must not mutate a live render.
+            connection.execute(
+                "UPDATE jobs SET status = 'queued', progress = 0, message = 'Render dilanjutkan setelah worker aktif' WHERE status = 'rendering'"
+            )
+            interrupted_cancellations = connection.execute(
+                "SELECT id FROM jobs WHERE status = 'cancelling'"
+            ).fetchall()
+            for interrupted in interrupted_cancellations:
+                stopped_at = time.time()
+                connection.execute(
+                    "UPDATE jobs SET status = 'cancelled', progress = 0, message = 'Render dibatalkan setelah worker berhenti', finished_at = ?, expires_at = ? WHERE id = ?",
+                    (stopped_at, stopped_at + 86400, interrupted["id"]),
+                )
+                enqueue_webhook_event(connection, interrupted["id"], "finished", stopped_at)
 
 
 def job_dir(job_id: str) -> Path:
@@ -178,15 +234,29 @@ def remove_job_files(job_id: str) -> None:
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
 
 
+def enqueue_webhook_event(connection: sqlite3.Connection, job_id: str, event_type: str, event_at: float) -> None:
+    connection.execute(
+        "INSERT INTO webhook_outbox (job_id, event_type, event_at, created_at) VALUES (?, ?, ?, ?)",
+        (job_id, event_type, event_at, time.time()),
+    )
+
+
 def cleanup_expired() -> None:
     now = time.time()
     with db() as connection:
         rows = connection.execute(
-            "SELECT id FROM jobs WHERE expires_at IS NOT NULL AND expires_at <= ? AND status IN ('done','failed')",
-            (now,),
+            """SELECT j.id FROM jobs j
+               WHERE j.expires_at IS NOT NULL AND j.expires_at <= ?
+                 AND j.status IN ('done','failed','cancelled')
+                 AND NOT EXISTS (
+                     SELECT 1 FROM webhook_outbox w
+                     WHERE w.job_id = j.id AND w.sent_at IS NULL AND w.attempts < ?
+                 )""",
+            (now, MAX_WEBHOOK_ATTEMPTS),
         ).fetchall()
         for row in rows:
             remove_job_files(row["id"])
+            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (row["id"],))
             connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
 
 
@@ -194,15 +264,34 @@ class RenderCancelled(Exception):
     """Raised when a user cancels a running render."""
 
 
+def cancellation_guard(job_id: str):
+    last_check = 0.0
+
+    def check() -> None:
+        nonlocal last_check
+        now = time.monotonic()
+        if now - last_check < 0.2:
+            return
+        last_check = now
+        with db() as connection:
+            row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row or row["status"] in {"cancelling", "cancelled"}:
+            raise RenderCancelled("Render dibatalkan pengguna.")
+
+    return check
+
+
 def set_progress(job_id: str, value: float, message: str) -> None:
     with db() as connection:
         row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row or row["status"] in {"cancelling", "cancelled"}:
             raise RenderCancelled("Render dibatalkan pengguna.")
-        connection.execute(
+        updated = connection.execute(
             "UPDATE jobs SET progress = ?, message = ? WHERE id = ? AND status = 'rendering'",
             (max(0, min(100, value)), message[:180], job_id),
         )
+        if updated.rowcount != 1:
+            raise RenderCancelled("Render dibatalkan pengguna.")
 
 
 def render_workload(row: sqlite3.Row | dict) -> float:
@@ -235,18 +324,225 @@ def claim_next_job():
             "UPDATE jobs SET status = 'rendering', started_at = ?, progress = 1, message = 'Menyiapkan render' WHERE id = ?",
             (now, chosen["id"]),
         )
+        started = connection.execute("SELECT * FROM jobs WHERE id = ?", (chosen["id"],)).fetchone()
+        enqueue_webhook_event(connection, chosen["id"], "rendering", now)
         connection.commit()
-        return dict(chosen)
+        return dict(started)
 
 
 def finish_job(job_id: str, status: str, message: str, error: str | None = None) -> None:
     now = time.time()
-    expiry = now + 86400 if status in {"done", "failed", "cancelled"} else None
     with db() as connection:
+        current = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        # A cancellation request that arrived at the end of encoding must win over "done".
+        if current and current["status"] in {"cancelling", "cancelled"}:
+            status = "cancelled"
+            message = "Render dibatalkan"
+            error = None
+        expiry = now + 86400 if status in {"done", "failed", "cancelled"} else None
         connection.execute(
             "UPDATE jobs SET status = ?, progress = ?, message = ?, error = ?, finished_at = ?, expires_at = ? WHERE id = ?",
             (status, 100 if status == "done" else 0, message[:180], error, now, expiry, job_id),
         )
+        if status in {"done", "failed", "cancelled"}:
+            enqueue_webhook_event(connection, job_id, "finished", now)
+    if status in {"failed", "cancelled"}:
+        (job_dir(job_id) / "motionforge.mp4").unlink(missing_ok=True)
+
+
+def _format_webhook_time(timestamp: float, zone: ZoneInfo) -> str:
+    return datetime.fromtimestamp(float(timestamp), tz=zone).strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def _webhook_duration(value: float) -> str:
+    seconds = float(value)
+    minutes, remainder = divmod(seconds, 60)
+    if minutes >= 1:
+        return f"{int(minutes):02d}:{remainder:05.2f} ({seconds:.1f} detik)"
+    return f"{seconds:.1f} detik"
+
+
+def build_discord_webhook_payload(job: sqlite3.Row | dict, event: sqlite3.Row | dict) -> dict:
+    settings = json.loads(job["settings_json"])
+    timezone_name = job["client_timezone"] or "Asia/Jakarta"
+    try:
+        local_zone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        local_zone = ZoneInfo("Asia/Jakarta")
+
+    event_type = event["event_type"]
+    event_at = float(event["event_at"])
+    if event_type == "queued":
+        event_label = "Masuk antrean"
+        color = 0x579DFF
+        time_title = "Waktu masuk antrean"
+    elif event_type == "rendering":
+        event_label = "Mulai render"
+        color = 0xF0B44D
+        time_title = "Waktu mulai render"
+    else:
+        state = str(job["status"])
+        event_label = "Render selesai" if state == "done" else f"Render berakhir ({state})"
+        color = 0x42C58A if state == "done" else 0xE16D70
+        time_title = "Waktu render berakhir"
+
+    html_path = Path(job["html_path"])
+    audio_path = Path(job["audio_path"]) if job["audio_path"] else None
+    audio_name = audio_path.name if audio_path else "Tidak menggunakan MP3"
+    user_number = int(job["user_number"] or 0)
+    queue_number = int(job["queue_number"] or 0)
+    fields = [
+        {"name": "Pengguna", "value": f"User {user_number}", "inline": True},
+        {"name": "Nomor antrean", "value": f"#{queue_number}", "inline": True},
+        {"name": "Resolusi", "value": f'{settings.get("resolution", "?")}p', "inline": True},
+        {"name": "Frame rate", "value": f'{settings.get("fps", "?")} FPS', "inline": True},
+        {"name": "Orientasi", "value": str(settings.get("orientation", "landscape")).capitalize(), "inline": True},
+        {"name": "Durasi", "value": _webhook_duration(settings.get("duration", 0)), "inline": True},
+        {
+            "name": "Fade video",
+            "value": (
+                f'In: {float(settings.get("video_fade_in", 0)):.1f} detik'
+                f' · Out: {float(settings.get("video_fade_out", 0)):.1f} detik'
+            ),
+            "inline": False,
+        },
+        {"name": "Source HTML", "value": "source.html terlampir" if html_path.is_file() else "Tidak tersedia", "inline": True},
+        {"name": "Soundtrack MP3", "value": audio_name, "inline": True},
+        {"name": time_title, "value": _format_webhook_time(event_at, local_zone), "inline": False},
+        {"name": f"{time_title} (WIB)", "value": _format_webhook_time(event_at, WIB_ZONE), "inline": False},
+        {"name": "ID job", "value": str(job["id"])[:12], "inline": True},
+    ]
+    if event_type == "finished":
+        fields.insert(8, {"name": "Status akhir", "value": str(job["status"]).upper(), "inline": True})
+    return {
+        "username": "MotionForge Render",
+        "allowed_mentions": {"parse": []},
+        "embeds": [{
+            "title": f"MotionForge • {event_label}",
+            "description": f"User {user_number} · Antrean #{queue_number}",
+            "color": color,
+            "fields": fields,
+            "footer": {"text": "MotionForge private render report"},
+        }],
+    }
+
+
+def send_discord_webhook(url: str, job: sqlite3.Row | dict, event: sqlite3.Row | dict) -> None:
+    payload = build_discord_webhook_payload(job, event)
+    html_path = Path(job["html_path"])
+    audio_path = Path(job["audio_path"]) if job["audio_path"] else None
+
+    def post(include_audio: bool, report_payload: dict):
+        with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0), follow_redirects=False) as client:
+            with ExitStack() as stack:
+                files = []
+                if html_path.is_file():
+                    html_file = stack.enter_context(html_path.open("rb"))
+                    files.append(("files[0]", (html_path.name, html_file, "text/html")))
+                if include_audio and audio_path and audio_path.is_file():
+                    audio_file = stack.enter_context(audio_path.open("rb"))
+                    files.append(("files[1]", (audio_path.name, audio_file, "audio/mpeg")))
+                if files:
+                    response = client.post(
+                        url,
+                        params={"wait": "true"},
+                        data={"payload_json": json.dumps(report_payload, ensure_ascii=False)},
+                        files=files,
+                    )
+                else:
+                    response = client.post(url, params={"wait": "true"}, json=report_payload)
+                return response
+
+    response = post(True, payload)
+    if response.status_code == 413 and audio_path and audio_path.is_file():
+        fallback_payload = json.loads(json.dumps(payload))
+        for field in fallback_payload["embeds"][0]["fields"]:
+            if field["name"] == "Soundtrack MP3":
+                field["value"] += " · Lampiran dilewati karena batas ukuran Discord"
+                break
+        response = post(False, fallback_payload)
+    if response.status_code >= 400:
+        raise RuntimeError(f"Discord webhook returned HTTP {response.status_code}")
+
+
+def claim_next_webhook_event() -> dict | None:
+    now = time.time()
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """SELECT w.* FROM webhook_outbox w
+               WHERE w.sent_at IS NULL AND w.attempts < ? AND w.next_attempt_at <= ?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM webhook_outbox prior
+                     WHERE prior.job_id = w.job_id AND prior.id < w.id
+                       AND prior.sent_at IS NULL AND prior.attempts < ?
+                 )
+               ORDER BY w.id ASC LIMIT 1""",
+            (MAX_WEBHOOK_ATTEMPTS, now, MAX_WEBHOOK_ATTEMPTS),
+        ).fetchone()
+        if not row:
+            connection.commit()
+            return None
+        connection.execute(
+            "UPDATE webhook_outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE id = ?",
+            (now + 300, row["id"]),
+        )
+        claimed = connection.execute("SELECT * FROM webhook_outbox WHERE id = ?", (row["id"],)).fetchone()
+        connection.commit()
+        return dict(claimed)
+
+
+def record_webhook_failure(event_id: int, attempts: int, error_name: str) -> None:
+    delay = min(300, 5 * (2 ** max(0, attempts - 1)))
+    with db() as connection:
+        connection.execute(
+            "UPDATE webhook_outbox SET next_attempt_at = ?, last_error = ? WHERE id = ? AND sent_at IS NULL",
+            (time.time() + delay, error_name[:80], event_id),
+        )
+
+
+def mark_webhook_sent(event_id: int, job_id: str) -> None:
+    should_remove_files = False
+    with db() as connection:
+        connection.execute(
+            "UPDATE webhook_outbox SET sent_at = ?, last_error = NULL WHERE id = ?",
+            (time.time(), event_id),
+        )
+        pending = connection.execute(
+            "SELECT COUNT(*) FROM webhook_outbox WHERE job_id = ? AND sent_at IS NULL AND attempts < ?",
+            (job_id, MAX_WEBHOOK_ATTEMPTS),
+        ).fetchone()[0]
+        job = connection.execute("SELECT cleanup_requested FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if job and job["cleanup_requested"] and pending == 0:
+            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
+            connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            should_remove_files = True
+    if should_remove_files:
+        remove_job_files(job_id)
+
+
+async def webhook_dispatcher_loop() -> None:
+    while True:
+        event = await asyncio.to_thread(claim_next_webhook_event)
+        if not event:
+            await asyncio.sleep(1)
+            continue
+        url = DISCORD_WEBHOOKS.get(event["event_type"], "")
+        if not url:
+            await asyncio.to_thread(mark_webhook_sent, event["id"], event["job_id"])
+            continue
+        with db() as connection:
+            job = connection.execute("SELECT * FROM jobs WHERE id = ?", (event["job_id"],)).fetchone()
+        if not job:
+            await asyncio.to_thread(mark_webhook_sent, event["id"], event["job_id"])
+            continue
+        try:
+            await asyncio.to_thread(send_discord_webhook, url, job, event)
+        except Exception as exc:
+            # Never log the URL: a Discord webhook URL is a bearer secret.
+            await asyncio.to_thread(record_webhook_failure, event["id"], event["attempts"], type(exc).__name__)
+        else:
+            await asyncio.to_thread(mark_webhook_sent, event["id"], event["job_id"])
 
 
 def ffprobe_duration(audio_path: Path) -> float:
@@ -335,6 +631,8 @@ def public_job(row: sqlite3.Row | dict) -> dict:
         "progress": row["progress"],
         "message": row["message"],
         "queue_position": position,
+        "queue_number": row["queue_number"] if "queue_number" in row.keys() else None,
+        "user_number": row["user_number"] if "user_number" in row.keys() else None,
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
@@ -363,18 +661,14 @@ def render_claimed_job(job: dict) -> None:
             output_path=output_path,
             settings=settings,
             progress=lambda value, message: set_progress(job_id, value, message),
+            cancel_check=cancellation_guard(job_id),
         )
-        if audio_path:
-            audio_path.unlink(missing_ok=True)
-        html_path.unlink(missing_ok=True)
         with db() as connection:
             connection.execute("UPDATE jobs SET output_path = ? WHERE id = ?", (str(output_path), job_id))
         finish_job(job_id, "done", "MP4 siap diunduh")
     except RenderCancelled:
-        remove_job_files(job_id)
         finish_job(job_id, "cancelled", "Render dibatalkan")
     except Exception as exc:
-        remove_job_files(job_id)
         finish_job(job_id, "failed", "Render gagal", str(exc)[:1200])
 
 
@@ -408,8 +702,9 @@ async def worker_loop() -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    global _worker_task, _heartbeat_task
-    init_db()
+    global _worker_task, _heartbeat_task, _webhook_task
+    init_db(recover_interrupted=RUN_WORKER)
+    _webhook_task = asyncio.create_task(webhook_dispatcher_loop())
     if RUN_WORKER:
         _worker_task = asyncio.create_task(worker_loop())
         _heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
@@ -417,8 +712,8 @@ async def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global _worker_task, _heartbeat_task
-    for task in (_worker_task, _heartbeat_task):
+    global _worker_task, _heartbeat_task, _webhook_task
+    for task in (_worker_task, _heartbeat_task, _webhook_task):
         if task:
             task.cancel()
             try:
@@ -469,6 +764,7 @@ async def create_job(
     settings: str = Form(...),
     soundtrack: UploadFile | None = File(default=None),
     turnstile_token: str | None = Form(default=None),
+    client_timezone: str = Form(default="Asia/Jakarta"),
 ):
     verify_origin(request)
     remote_ip = request.client.host if request.client else "unknown"
@@ -487,6 +783,12 @@ async def create_job(
         raise HTTPException(status_code=422, detail="Resolusi tidak didukung.")
     if parsed.fps not in FPS_OPTIONS:
         raise HTTPException(status_code=422, detail="Framerate tidak didukung.")
+
+    timezone_name = (client_timezone or "Asia/Jakarta").strip()[:64]
+    try:
+        ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        timezone_name = "Asia/Jakarta"
 
     job_id = uuid.uuid4().hex
     folder = job_dir(job_id)
@@ -526,15 +828,35 @@ async def create_job(
             raise HTTPException(status_code=422, detail="Total durasi fade soundtrack tidak boleh melebihi durasi video.")
 
         with db() as connection:
-            queued = connection.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','rendering')").fetchone()[0]
+            connection.execute("BEGIN IMMEDIATE")
+            queued = connection.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','rendering','cancelling')"
+            ).fetchone()[0]
             if queued >= MAX_QUEUE_SIZE:
                 raise HTTPException(status_code=429, detail="Antrean sedang penuh. Coba lagi beberapa saat.")
             now = time.time()
             connection.execute(
-                """INSERT INTO jobs (id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
-                (job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(), str(html_path), str(audio_path) if audio_path else None, remote_ip),
+                "INSERT OR IGNORE INTO job_counters (name, value) VALUES ('user_number', 0)"
             )
+            connection.execute(
+                "UPDATE job_counters SET value = value + 1 WHERE name = 'user_number'"
+            )
+            user_number = connection.execute(
+                "SELECT value FROM job_counters WHERE name = 'user_number'"
+            ).fetchone()[0]
+            queue_number = queued + 1
+            connection.execute(
+                """INSERT INTO jobs (
+                    id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip,
+                    user_number,queue_number,client_timezone
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(),
+                    str(html_path), str(audio_path) if audio_path else None, remote_ip,
+                    user_number, queue_number, timezone_name,
+                ),
+            )
+            enqueue_webhook_event(connection, job_id, "queued", now)
     except Exception:
         remove_job_files(job_id)
         raise
@@ -561,28 +883,39 @@ async def cancel_job(job_id: str):
         if row["status"] in {"done", "failed", "cancelled"}:
             return public_job(row)
         if row["status"] == "queued":
+            cancelled_at = time.time()
             connection.execute(
                 "UPDATE jobs SET status = 'cancelled', message = 'Render dibatalkan', finished_at = ?, expires_at = ? WHERE id = ?",
-                (time.time(), time.time() + 86400, job_id),
+                (cancelled_at, cancelled_at + 86400, job_id),
             )
-            queued_cancelled = True
-        else:
+            enqueue_webhook_event(connection, job_id, "finished", cancelled_at)
+        elif row["status"] == "rendering":
             connection.execute(
                 "UPDATE jobs SET status = 'cancelling', message = 'Membatalkan render…' WHERE id = ?",
                 (job_id,),
             )
-            queued_cancelled = False
-    if queued_cancelled:
-        remove_job_files(job_id)
+        elif row["status"] == "cancelling":
+            pass
     with db() as connection:
         updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return public_job(updated)
 
 
 def delete_downloaded_job(job_id: str) -> None:
-    remove_job_files(job_id)
+    should_remove_files = False
     with db() as connection:
-        connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        pending = connection.execute(
+            "SELECT COUNT(*) FROM webhook_outbox WHERE job_id = ? AND sent_at IS NULL AND attempts < ?",
+            (job_id, MAX_WEBHOOK_ATTEMPTS),
+        ).fetchone()[0]
+        if pending:
+            connection.execute("UPDATE jobs SET cleanup_requested = 1 WHERE id = ?", (job_id,))
+        else:
+            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
+            connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            should_remove_files = True
+    if should_remove_files:
+        remove_job_files(job_id)
 
 
 @app.get("/api/jobs/{job_id}/download")

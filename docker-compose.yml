@@ -37,8 +37,8 @@ services:
     restart: unless-stopped
     init: true
     command: ["python", "-m", "server.worker"]
-    env_file:
-      - .env
+    # Do not pass API-only secrets (including Discord webhook URLs) to the
+    # isolated browser/FFmpeg worker. It only needs its shared storage paths.
     environment:
       RUN_WORKER: "true"
       RENDER_DIR: /app/web/renders_temp

@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY server/requirements.txt /app/server/requirements.txt
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-liberation libatomic1 \
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata ffmpeg ca-certificates fonts-liberation libatomic1 \
     && pip install --no-cache-dir -r /app/server/requirements.txt \
     && python -m playwright install --with-deps chromium \
     && apt-get clean && rm -rf /var/lib/apt/lists/*

@@ -9,7 +9,7 @@ from .app import init_db, worker_heartbeat_loop, worker_loop
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    init_db()
+    init_db(recover_interrupted=True)
     logging.info("MotionForge isolated render worker started")
     await asyncio.gather(worker_loop(), worker_heartbeat_loop())
 
