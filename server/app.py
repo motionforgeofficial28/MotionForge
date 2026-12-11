@@ -311,7 +311,7 @@ def cancellation_guard(job_id: str):
 
 def set_progress(job_id: str, value: float, message: str) -> None:
     with db() as connection:
-        row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        row = connection.execute("SELECT status, progress FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row or row["status"] in {"cancelling", "cancelled"}:
             raise RenderCancelled("Render dibatalkan pengguna.")
         previous_bucket = int(float(row["progress"] or 0) // 10)
