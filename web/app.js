@@ -75,6 +75,8 @@
       antiBotMissing: 'Anti-bot verification is required. Configure the public and secret Turnstile keys.',
       needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 600 seconds.',
       cancelJob: 'Cancel render', cancelling: 'Cancelling…', cancelled: 'Cancelled',
+      prioritize: '↑ Prioritise', lowerPriority: '↓ Lower priority', priorityNormal: 'Normal', priorityHigh: 'High priority', priorityLow: 'Low priority',
+      previewJob: 'Quick Preview', changePriorityError: 'Could not change queue priority.',
       fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the rendering limits.',
       refreshPage: 'Refresh the page to submit another job after downloading.',
       mp4Ready: 'Your MP4 is ready. Download it within 24 hours.',
@@ -110,6 +112,8 @@
       antiBotMissing: 'Verifikasi anti-bot wajib aktif. Atur public key dan secret key Turnstile.',
       needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 600 detik.',
       cancelJob: 'Batalkan render', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan',
+      prioritize: '↑ Prioritaskan', lowerPriority: '↓ Turunkan prioritas', priorityNormal: 'Normal', priorityHigh: 'Prioritas tinggi', priorityLow: 'Prioritas rendah',
+      previewJob: 'Quick Preview', changePriorityError: 'Gagal mengubah prioritas antrean.',
       fadeRange: 'Total durasi fade tidak boleh melebihi durasi video.',
       frameLimit: 'Kombinasi FPS dan durasi melewati batas render.',
       refreshPage: 'Refresh halaman untuk mengirim job lain setelah download.',
@@ -558,6 +562,7 @@
       body.innerHTML = '<div class="queue-empty"><span class="queue-empty-icon">≋</span><span>' +
         t('queueEmpty') + '</span></div>';
       updateLiveRenderTimes();
+      window.dispatchEvent(new CustomEvent('motionforge:jobs-rendered', { detail: { jobs: [] } }));
       return;
     }
 
@@ -582,6 +587,15 @@
           '" aria-label="' + t('cancelJob') + '" title="' + t('cancelJob') + '"' +
           (job.status === 'cancelling' ? ' disabled' : '') + '>×</button>'
         : '';
+      const priorityControl = job.status === 'queued'
+        ? '<div class="queue-priority-actions">' +
+          (Number(job.priority) > 0
+            ? '<span class="priority-state">' + t('priorityHigh') + '</span><button type="button" data-priority-id="' + escapeHtml(job.id) + '" data-priority-value="0">' + t('priorityNormal') + '</button>'
+            : Number(job.priority) < 0
+              ? '<span class="priority-state">' + t('priorityLow') + '</span><button type="button" data-priority-id="' + escapeHtml(job.id) + '" data-priority-value="0">' + t('priorityNormal') + '</button>'
+              : '<button type="button" data-priority-id="' + escapeHtml(job.id) + '" data-priority-value="1">' + t('prioritize') + '</button><button type="button" data-priority-id="' + escapeHtml(job.id) + '" data-priority-value="-1">' + t('lowerPriority') + '</button>') +
+          '</div>'
+        : '';
 
       let liveTime = '';
       if (job.status === 'rendering') {
@@ -597,11 +611,11 @@
         liveRenderStates.delete(String(job.id));
       }
 
-      return '<div class="job-card">' +
-        '<div class="job-card-top"><span class="job-name">MotionForge-' + escapeHtml(String(job.id).slice(0, 8)) +
+      return '<div class="job-card" data-job-card-id="' + escapeHtml(job.id) + '">' +
+        '<div class="job-card-top"><span class="job-name">' + (job.is_preview ? escapeHtml(t('previewJob')) + ' · ' : '') + 'MotionForge-' + escapeHtml(String(job.id).slice(0, 8)) +
         '.mp4</span><span class="job-card-actions"><span class="job-status ' + statusClass + '">' + escapeHtml(statusText) +
         '</span>' + cancel + '</span></div>' +
-        '<div class="job-meta">' + escapeHtml(meta) + '</div>' + liveTime +
+        '<div class="job-meta">' + escapeHtml(meta) + '</div>' + priorityControl + liveTime +
         '<div class="progress-track"><div class="progress-fill" style="width:' +
         Math.max(0, Math.min(100, progress)) + '%"></div></div>' + error + download + '</div>';
     }).join('');
@@ -612,6 +626,12 @@
     body.querySelectorAll('[data-cancel-id]').forEach((button) => {
       button.addEventListener('click', () => cancelJob(button.dataset.cancelId, button));
     });
+    body.querySelectorAll('[data-priority-id]').forEach((button) => {
+      button.addEventListener('click', () => updateJobPriority(
+        button.dataset.priorityId, Number(button.dataset.priorityValue), button
+      ));
+    });
+    window.dispatchEvent(new CustomEvent('motionforge:jobs-rendered', { detail: { jobs } }));
 
     if (!liveRenderTimer) liveRenderTimer = window.setInterval(updateLiveRenderTimes, 1000);
     updateLiveRenderTimes();
@@ -669,6 +689,23 @@
       await pollTrackedJobs();
     } catch (error) {
       showToast(error.message || t('cancelJob'), true);
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function updateJobPriority(jobId, priority, button = null) {
+    if (!jobId || ![-1, 0, 1].includes(priority)) return;
+    if (button) button.disabled = true;
+    try {
+      await apiRequest('/api/jobs/' + encodeURIComponent(jobId) + '/priority', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ priority }),
+      });
+      showToast(language === 'id' ? 'Prioritas antrean diperbarui.' : 'Queue priority updated.');
+      await pollTrackedJobs();
+    } catch (error) {
+      showToast(error.message || t('changePriorityError'), true);
       if (button) button.disabled = false;
     }
   }
@@ -852,6 +889,24 @@
     $('#uploadZone').classList.remove('dragover');
     setAudioFile(event.dataTransfer.files?.[0]);
   });
+
+  window.MotionForge = {
+    apiRequest,
+    showToast,
+    getTurnstileToken: () => turnstileToken,
+    getLanguage: () => language,
+    trackJob(job) {
+      if (!job || !job.id) return;
+      currentJobId = job.id;
+      if (!trackedJobIds.includes(job.id)) trackedJobIds.push(job.id);
+      persistTrackedJobs();
+      cachedJobs = [...cachedJobs.filter((item) => item.id !== job.id), job];
+      renderQueueCards(cachedJobs);
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollTrackedJobs, 2200);
+      pollTrackedJobs();
+    },
+  };
 
   $('#yearNow').textContent = new Date().getFullYear();
   $('#fpsSelect').innerHTML = Array.from({ length: 106 }, (_, index) => {
