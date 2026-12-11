@@ -1,0 +1,250 @@
+/* MotionForge dashboard panel layout refresh */
+
+.workspace-grid {
+  grid-template-columns: minmax(0, 1.45fr) minmax(350px, .86fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.left-column,
+.right-column {
+  min-width: 0;
+  gap: 20px;
+}
+
+/* Render operations now live below the editor/settings workspace. */
+.studio-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  margin-top: 30px;
+}
+
+.dashboard-section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px 1px;
+}
+
+.dashboard-section-heading h2 {
+  margin: 0 0 5px;
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -.45px;
+}
+
+.dashboard-section-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dashboard-section-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+  color: #9badc2;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1.7px;
+  text-transform: uppercase;
+}
+
+.dashboard-section-kicker::before {
+  width: 17px;
+  height: 1px;
+  background: var(--accent);
+  content: "";
+}
+
+.studio-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 18px;
+}
+
+.studio-dashboard-grid > .monitor-panel {
+  grid-column: 1 / -1;
+}
+
+.studio-dashboard-grid > .queue-panel,
+.studio-dashboard-grid > .history-panel {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* A wide monitor gives metrics and active-job progress room to breathe. */
+.studio-dashboard .monitor-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, .9fr);
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px 18px 18px;
+}
+
+.studio-dashboard .monitor-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-content: stretch;
+  gap: 10px;
+}
+
+.studio-dashboard .monitor-metric {
+  min-height: 92px;
+  justify-content: center;
+  padding: 12px;
+}
+
+.studio-dashboard .monitor-metric strong {
+  font-size: clamp(14px, 1.25vw, 18px);
+}
+
+.studio-dashboard .monitor-active {
+  min-width: 0;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: 0;
+  padding: 14px;
+}
+
+.studio-dashboard .queue-body,
+.studio-dashboard .history-body {
+  min-height: 132px;
+  max-height: 390px;
+  overflow: auto;
+}
+
+.studio-dashboard .queue-body {
+  flex: 1;
+}
+
+.studio-dashboard .queue-footer {
+  min-height: 38px;
+  height: auto;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.studio-dashboard .history-body {
+  flex: 1;
+}
+
+.studio-dashboard .history-item {
+  padding: 12px;
+}
+
+.studio-dashboard .notice-card {
+  margin-top: 0;
+}
+
+/* Keep long IDs, error messages and translated labels inside their panels. */
+.studio-dashboard .panel-title-group {
+  min-width: 0;
+}
+
+.studio-dashboard .panel-title-group h2,
+.studio-dashboard .panel-title-group p {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(310px, .9fr);
+    gap: 16px;
+  }
+
+  .studio-dashboard-grid {
+    gap: 16px;
+  }
+
+  .studio-dashboard .monitor-content {
+    grid-template-columns: minmax(0, 1.2fr) minmax(245px, .9fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .right-column {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .settings-panel {
+    grid-row: auto;
+  }
+
+  .studio-dashboard {
+    margin-top: 25px;
+  }
+}
+
+@media (max-width: 680px) {
+  .studio-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 13px;
+  }
+
+  .studio-dashboard-grid > .monitor-panel {
+    grid-column: auto;
+  }
+
+  .studio-dashboard .monitor-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .studio-dashboard .monitor-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .studio-dashboard .monitor-metric {
+    min-height: 82px;
+    padding: 10px;
+  }
+
+  .studio-dashboard .monitor-active {
+    min-height: 112px;
+  }
+
+  .studio-dashboard .queue-body,
+  .studio-dashboard .history-body {
+    max-height: 340px;
+  }
+
+  .dashboard-section-heading h2 {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 420px) {
+  .studio-dashboard .queue-header,
+  .studio-dashboard .history-panel .queue-header {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .studio-dashboard .queue-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .studio-dashboard .monitor-state {
+    font-size: 7px;
+  }
+}
