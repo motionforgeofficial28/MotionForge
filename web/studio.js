@@ -83,7 +83,12 @@
       const error = item.error
         ? '<div class="history-error"><strong>Render error</strong><p>' + escapeHtml(item.error) + '</p><button type="button" class="history-copy-error" data-copy-error="' + escapeHtml(item.id) + '">Copy error</button></div>'
         : '';
-      const logs = '<details class="history-log-details" data-history-logs="' + escapeHtml(item.id) + '"><summary>View event log</summary><div class="history-log-content">Open to load event log.</div></details>';
+      const cachedLogHtml = Array.isArray(item.logs) && item.logs.length
+        ? item.logs.map((entry) => '<div class="history-log-line"><time>' + escapeHtml(displayDate(entry.created_at)) +
+          '</time><strong>' + escapeHtml(entry.event_type) + '</strong><span>' + escapeHtml(entry.detail) + '</span></div>').join('')
+        : '';
+      const logs = '<details class="history-log-details" data-history-logs="' + escapeHtml(item.id) + '"><summary>View event log</summary><div class="history-log-content">' +
+        (cachedLogHtml || 'Open to load event log.') + '</div></details>';
       return '<article class="history-item">' +
         '<div class="history-item-head"><strong>' + escapeHtml(title) + '</strong><span class="history-status status-' + state + '">' + state + '</span></div>' +
         '<div class="history-item-meta">' + escapeHtml(spec || 'Render settings unavailable') + '</div>' +
@@ -110,17 +115,25 @@
         if (!details.open) return;
         const id = details.dataset.historyLogs;
         const output = details.querySelector('.history-log-content');
+        const cached = historyItems.find((item) => item.id === id);
+        if (cached && Array.isArray(cached.logs)) return;
         if (logsLoaded.has(id)) return;
         logsLoaded.add(id);
         output.textContent = 'Loading log…';
         try {
           const result = await motionForge.apiRequest('/api/jobs/' + encodeURIComponent(id) + '/logs');
           const logs = Array.isArray(result.logs) ? result.logs : [];
+          const target = historyItems.find((item) => item.id === id);
+          if (target) {
+            target.logs = logs;
+            persistHistory();
+          }
           output.innerHTML = logs.length
             ? logs.map((entry) => '<div class="history-log-line"><time>' + escapeHtml(displayDate(entry.created_at)) +
               '</time><strong>' + escapeHtml(entry.event_type) + '</strong><span>' + escapeHtml(entry.detail) + '</span></div>').join('')
             : '<div class="history-log-line">No event log recorded.</div>';
         } catch (error) {
+          logsLoaded.delete(id);
           output.textContent = error.message || 'Log is no longer available. The local history summary is retained.';
         }
       });
@@ -146,6 +159,21 @@
       .sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0))
       .slice(0, MAX_HISTORY);
     persistHistory();
+
+    // Cache backend logs as soon as a job finishes, before download/expiry removes the job.
+    if (['done', 'failed', 'cancelled'].includes(updated.status) &&
+        !Array.isArray(updated.logs) && !logsLoaded.has(job.id)) {
+      logsLoaded.add(job.id);
+      motionForge.apiRequest('/api/jobs/' + encodeURIComponent(job.id) + '/logs')
+        .then((result) => {
+          const target = historyItems.find((item) => item.id === job.id);
+          if (!target) return;
+          target.logs = Array.isArray(result.logs) ? result.logs : [];
+          persistHistory();
+          renderHistory();
+        })
+        .catch(() => { logsLoaded.delete(job.id); });
+    }
   }
 
   window.addEventListener('motionforge:jobs-rendered', (event) => {
@@ -189,7 +217,7 @@
     }
 
     const token = motionForge.getTurnstileToken();
-    if (window.MOTIONFORGE_CONFIG?.turnstile_required && !token) {
+    if (motionForge.isTurnstileRequired() && !token) {
       motionForge.showToast('Selesaikan verifikasi anti-bot terlebih dahulu.', true);
       $('#turnstileContainer').hidden = false;
       return;
@@ -218,6 +246,7 @@
     if (token) form.append('turnstile_token', token);
 
     const original = button.innerHTML;
+    button.dataset.submitting = '1';
     button.disabled = true;
     button.innerHTML = '<span class="spinner"></span><span>Submitting quick preview…</span>';
     try {
@@ -227,6 +256,7 @@
     } catch (error) {
       motionForge.showToast('Quick Preview gagal: ' + (error.message || 'Unknown error'), true);
     } finally {
+      button.dataset.submitting = '0';
       button.disabled = false;
       button.innerHTML = original;
     }
@@ -237,6 +267,7 @@
   function setMonitorOffline() {
     $('#monitorState').textContent = 'Worker offline';
     $('#monitorState').classList.add('offline');
+    $('#quickPreviewBtn').disabled = true;
     $('#monitorActiveTitle').textContent = 'No active render';
     $('#monitorActiveMessage').textContent = 'Render worker heartbeat is unavailable.';
     $('#monitorActivePercent').textContent = '—';
@@ -249,6 +280,7 @@
       const online = Boolean(monitor.worker_online);
       $('#monitorState').textContent = online ? 'Worker online' : 'Worker offline';
       $('#monitorState').classList.toggle('offline', !online);
+      $('#quickPreviewBtn').disabled = !online || $('#quickPreviewBtn').dataset.submitting === '1';
       const metrics = monitor.metrics || {};
       $('#monitorCpu').textContent = metrics.cpu_percent == null ? '—' : Number(metrics.cpu_percent).toFixed(1) + '%';
       $('#monitorCpuLimit').textContent = metrics.cpu_limit_cores ? metrics.cpu_limit_cores + ' vCPU limit' : 'Worker container';
