@@ -285,6 +285,7 @@ def cleanup_expired() -> None:
         for row in rows:
             remove_job_files(row["id"])
             connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (row["id"],))
+            connection.execute("DELETE FROM job_events WHERE job_id = ?", (row["id"],))
             connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
 
 
@@ -563,6 +564,7 @@ def mark_webhook_sent(event_id: int, job_id: str) -> None:
         job = connection.execute("SELECT cleanup_requested FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if job and job["cleanup_requested"] and pending == 0:
             connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
+            connection.execute("DELETE FROM job_events WHERE job_id = ?", (job_id,))
             connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             should_remove_files = True
     if should_remove_files:
@@ -1135,6 +1137,7 @@ def delete_downloaded_job(job_id: str) -> None:
             connection.execute("UPDATE jobs SET cleanup_requested = 1 WHERE id = ?", (job_id,))
         else:
             connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
+            connection.execute("DELETE FROM job_events WHERE job_id = ?", (job_id,))
             connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             should_remove_files = True
     if should_remove_files:
