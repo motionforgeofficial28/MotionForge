@@ -894,6 +894,7 @@
     apiRequest,
     showToast,
     getTurnstileToken: () => turnstileToken,
+    isTurnstileRequired: () => Boolean(serverConfig?.turnstile_required),
     getLanguage: () => language,
     trackJob(job) {
       if (!job || !job.id) return;
