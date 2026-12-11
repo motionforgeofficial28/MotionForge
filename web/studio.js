@@ -3,6 +3,7 @@
   const apiBase = (window.MOTIONFORGE_CONFIG?.API_BASE_URL || '').replace(/\/$/, '');
   const motionForge = window.MotionForge;
   const HISTORY_KEY = 'motionforge-render-history-v1';
+  const HIDDEN_HISTORY_KEY = 'motionforge-render-history-hidden-v1';
   const MAX_HISTORY = 30;
 
   if (!apiBase || !motionForge) return;
@@ -41,7 +42,16 @@
   }
 
   let historyItems = safeReadHistory();
+  let hiddenHistoryIds = new Set();
+  try {
+    const hidden = JSON.parse(localStorage.getItem(HIDDEN_HISTORY_KEY) || '[]');
+    if (Array.isArray(hidden)) hiddenHistoryIds = new Set(hidden.filter((id) => typeof id === 'string'));
+  } catch (_) { hiddenHistoryIds = new Set(); }
   const logsLoaded = new Set();
+
+  function persistHiddenHistory() {
+    try { localStorage.setItem(HIDDEN_HISTORY_KEY, JSON.stringify([...hiddenHistoryIds].slice(-300))); } catch (_) {}
+  }
 
   function persistHistory() {
     try {
@@ -141,6 +151,7 @@
   }
 
   function saveJobSnapshot(job) {
+    if (hiddenHistoryIds.has(job.id)) return;
     const existing = historyItems.find((item) => item.id === job.id) || {};
     const updated = {
       ...existing,
@@ -184,6 +195,8 @@
   });
 
   $('#clearHistoryBtn')?.addEventListener('click', () => {
+    historyItems.forEach((item) => hiddenHistoryIds.add(item.id));
+    persistHiddenHistory();
     historyItems = [];
     logsLoaded.clear();
     persistHistory();
