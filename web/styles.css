@@ -27,3 +27,58 @@
 /* Live render patch build trigger */
 
 /* build patch */
+
+
+/* MotionForge Studio feature panels */
+.preset-setting{margin:15px 0 2px}
+.preset-setting .select-shell{height:37px}
+.quick-preview-button{margin-top:8px;background:#1a2533;border-color:#3b4e65;color:#cbd8e8;box-shadow:none}
+.quick-preview-button:hover:not(:disabled){background:#253346;border-color:#718ba8;color:#fff}
+.quick-preview-button .render-button-mark{color:#a9ef67}
+.monitor-content{padding:14px 17px 16px}
+.monitor-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.monitor-metric{min-width:0;padding:10px 9px;border:1px solid #2c3a4d;border-radius:7px;background:#111a27;display:flex;flex-direction:column;gap:5px}
+.monitor-metric span{font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:#8292a7}
+.monitor-metric strong{font:600 15px var(--mono);color:#e2ebf5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.monitor-metric small{font-size:8px;color:#71839a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.monitor-state{border:1px solid rgba(169,239,103,.24);background:rgba(169,239,103,.07);color:#bde994;border-radius:20px;padding:5px 8px;font-size:8px;font-weight:700;white-space:nowrap}
+.monitor-state.offline{border-color:rgba(255,125,132,.28);background:rgba(255,125,132,.08);color:#ff9da2}
+.monitor-active{margin-top:12px;border:1px solid #2c3a4d;border-radius:7px;background:#101824;padding:11px}
+.monitor-active-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.monitor-active-head strong{font-size:10px;color:#dce7f4}
+.monitor-active-head span{font:10px var(--mono);color:#a9ef67}
+.monitor-progress{margin-top:9px;height:5px}
+.monitor-active p{margin:8px 0 4px;color:#94a5ba;font-size:9px;overflow-wrap:anywhere}
+.monitor-active>span{font:9px var(--mono);color:#75869c}
+.queue-priority-actions{display:flex;align-items:center;gap:6px;margin-top:8px}
+.queue-priority-actions button{border:1px solid #35465b;border-radius:5px;background:#172334;color:#aebed1;padding:5px 7px;font:8px var(--font);cursor:pointer}
+.queue-priority-actions button:hover:not(:disabled){border-color:#8ca3bd;color:#fff}
+.queue-priority-actions button:disabled{opacity:.45;cursor:wait}
+.priority-state{font-size:8px;color:#a9ef67;margin-right:2px}
+.history-body{padding:12px 14px;display:flex;flex-direction:column;gap:8px;max-height:420px;overflow:auto}
+.history-item{border:1px solid #2d3d51;border-radius:7px;background:#111a27;padding:10px}
+.history-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.history-item-head>strong{font-size:9px;color:#dbe6f2;overflow-wrap:anywhere}
+.history-status{font:8px var(--mono);text-transform:uppercase;color:#a9ef67}
+.history-status.status-failed,.history-status.status-cancelled{color:#ff9da2}
+.history-status.status-queued,.history-status.status-rendering{color:#f0c28b}
+.history-item-meta{margin-top:5px;color:#7f91a8;font-size:8px;line-height:1.45;overflow-wrap:anywhere}
+.history-error{margin-top:8px;border-left:2px solid #e16d70;padding:6px 8px;background:rgba(225,109,112,.06)}
+.history-error strong{font-size:8px;color:#ff9da2}
+.history-error p{margin:4px 0;color:#d9a5a8;font:8px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:100px;overflow:auto}
+.history-copy-error{border:1px solid #64434b;border-radius:4px;background:#2a1d27;color:#ffc2c6;padding:4px 7px;font:8px var(--font);cursor:pointer}
+.history-log-details{margin-top:8px;border-top:1px solid #28374a;padding-top:7px}
+.history-log-details summary{color:#91a5bd;font-size:8px;cursor:pointer}
+.history-log-content{margin-top:7px;max-height:180px;overflow:auto}
+.history-log-line{display:grid;grid-template-columns:105px 70px minmax(0,1fr);gap:6px;padding:5px 0;border-bottom:1px solid rgba(48,64,84,.55);font-size:8px}
+.history-log-line time{color:#788aa1;font-family:var(--mono)}
+.history-log-line strong{color:#a9ef67;font-family:var(--mono);font-size:8px}
+.history-log-line span{color:#aebdd0;overflow-wrap:anywhere}
+@media(max-width:600px){
+  .monitor-content{padding:12px}
+  .monitor-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .monitor-metric strong{font-size:14px}
+  .history-body{padding:10px;max-height:360px}
+  .history-log-line{grid-template-columns:1fr;gap:2px}
+  .queue-priority-actions{flex-wrap:wrap}
+}
