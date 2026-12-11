@@ -7,10 +7,11 @@
   <meta name="description" content="MotionForge — turn HTML into MP4, with soundtrack, motion controls and queued rendering.">
   <title>MotionForge — HTML to MP4</title>
   <link rel="icon" href="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Logo%20Main.jpg">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=20261211-studio">
   <script src="./config.js"></script>
-  <script defer src="./app.js?v=20261210-stop-webhooks"></script>
+  <script defer src="./app.js?v=20261211-studio"></script>
   <script defer src="./public-release.js"></script>
+  <script defer src="./studio.js?v=20261211-studio"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -125,6 +126,19 @@
                 </div>
               </div>
 
+              <div class="setting-block preset-setting">
+                <div class="setting-label-row"><label for="renderPreset">Render preset</label><span class="setting-unit">ONE-CLICK</span></div>
+                <div class="select-shell"><select id="renderPreset">
+                  <option value="custom" selected>Custom settings</option>
+                  <option value="youtube1080">YouTube · 1080p Landscape</option>
+                  <option value="youtube4k">YouTube · 4K Landscape</option>
+                  <option value="shorts1080">Shorts / Reels · 1080p</option>
+                  <option value="shorts4k">Shorts / Reels · 4K</option>
+                  <option value="cinema24">Cinematic · 24 FPS</option>
+                  <option value="smooth60">Smooth · 60 FPS</option>
+                </select><span class="select-chevron">⌄</span></div>
+              </div>
+
               <div class="setting-two-col">
                 <div class="setting-block compact-setting">
                   <label for="resolutionSelect" data-i18n="resolution">Resolution</label>
@@ -174,16 +188,43 @@
 
               <div class="render-action-wrap">
                 <button id="renderBtn" class="render-button" type="button"><span class="render-button-mark">◈</span><span data-i18n="renderMp4">Render MP4</span><span class="render-arrow">→</span></button>
+                <button id="quickPreviewBtn" class="render-button quick-preview-button" type="button"><span class="render-button-mark">▷</span><span>Quick Preview · 5 sec / 720p</span></button>
                 <p class="render-note"><span class="lock-symbol">⌑</span><span data-i18n="renderNote">Estimated time adapts to your output settings.</span></p>
                 <div id="turnstileContainer" class="turnstile-container" hidden></div>
               </div>
             </div>
           </section>
 
+          <section class="panel monitor-panel" id="monitorPanel">
+            <div class="queue-header">
+              <div class="panel-title-group"><span class="panel-index">04</span><div><h2>Live Render Monitor</h2><p>Worker health and resource usage</p></div></div>
+              <span class="monitor-state" id="monitorState">Connecting</span>
+            </div>
+            <div class="monitor-content">
+              <div class="monitor-metrics">
+                <div class="monitor-metric"><span>CPU</span><strong id="monitorCpu">—</strong><small id="monitorCpuLimit">Worker</small></div>
+                <div class="monitor-metric"><span>RAM</span><strong id="monitorRam">—</strong><small id="monitorRamLimit">Worker memory</small></div>
+                <div class="monitor-metric"><span>Disk free</span><strong id="monitorDisk">—</strong><small>Render storage</small></div>
+                <div class="monitor-metric"><span>Queue</span><strong id="monitorQueued">0</strong><small id="monitorQueueMeta">Waiting · active</small></div>
+              </div>
+              <div class="monitor-active">
+                <div class="monitor-active-head"><strong id="monitorActiveTitle">No active render</strong><span id="monitorActivePercent">—</span></div>
+                <div class="progress-track monitor-progress"><div class="progress-fill" id="monitorProgressFill" style="width:0%"></div></div>
+                <p id="monitorActiveMessage">The worker status will appear here.</p>
+                <span id="monitorElapsed">—</span>
+              </div>
+            </div>
+          </section>
+
           <section class="panel queue-panel">
-            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">04</span><div><h2 data-i18n="renderQueue">Render queue</h2><p data-i18n="queueSubtitle">Jobs are processed one at a time.</p></div></div><span class="queue-count" id="queueCount">0</span></div>
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">05</span><div><h2 data-i18n="renderQueue">Advanced render queue</h2><p data-i18n="queueSubtitle">Prioritise, lower priority or cancel queued jobs.</p></div></div><span class="queue-count" id="queueCount">0</span></div>
             <div class="queue-body" id="queueBody"><div class="queue-empty"><span class="queue-empty-icon">≋</span><span data-i18n="queueEmpty">No active render jobs.</span></div></div>
             <div class="queue-footer"><span class="queue-worker"><i class="status-dot working-dot"></i><span data-i18n="singleWorker">Sequential rendering</span></span><span data-i18n="autoCleanup">Files expire after 24 hours</span></div>
+          </section>
+
+          <section class="panel history-panel">
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">06</span><div><h2>Render history &amp; error logs</h2><p>Recent jobs saved in this browser</p></div></div><button id="clearHistoryBtn" class="text-button" type="button">Clear history</button></div>
+            <div class="history-body" id="historyBody"><div class="queue-empty">No render history yet.</div></div>
           </section>
 
           <section class="notice-card"><span class="notice-icon">i</span><p data-i18n="securityNotice">External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.</p></section>
