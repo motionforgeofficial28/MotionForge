@@ -104,7 +104,7 @@ jobs:
       - name: Upload patch ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MotionForge-Live-Render-Upgrade-Patch
-          path: MotionForge-Live-Render-Upgrade-Patch.zip
+          name: MotionForge-Studio-Features-Patch
+          path: MotionForge-Studio-Features-Patch.zip
           if-no-files-found: error
           retention-days: 30
