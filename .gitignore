@@ -11,3 +11,6 @@ web/renders_temp/*
 .DS_Store
 Thumbs.db
 logs/
+
+# Private OAuth client credentials for server-side integrations
+secrets/

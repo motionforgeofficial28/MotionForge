@@ -65,7 +65,7 @@
       queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Files expire after 24 hours',
       securityNotice: 'External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.',
       footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
-      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', failed: 'Render failed', downloaded: 'Downloaded · temporary file cleared',
+      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingDrive: 'Uploading MP4 to temporary Google Drive storage…', expiredDrive: 'The 24-hour temporary storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded · temporary file cleared',
       queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
       emptyCode: 'Add your HTML code first.', badApi: 'Rendering is currently unavailable. Please try again later.',
       uploadFirst: 'Upload an MP3 soundtrack first.', fileTooLarge: 'The MP3 exceeds the 30 MB upload limit.',
@@ -102,7 +102,7 @@
       queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File dihapus setelah 24 jam',
       securityNotice: 'Permintaan jaringan eksternal dari HTML yang dikirim diblokir selama proses render. Sematkan aset langsung di HTML.',
       footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
-      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', failed: 'Render gagal', downloaded: 'Terunduh · file sementara dibersihkan',
+      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingDrive: 'Mengunggah MP4 ke penyimpanan sementara Google Drive…', expiredDrive: 'Masa penyimpanan sementara 24 jam sudah berakhir.', failed: 'Render gagal', downloaded: 'Terunduh · file sementara dibersihkan',
       queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
       emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       uploadFirst: 'Upload soundtrack MP3 terlebih dahulu.', fileTooLarge: 'File MP3 melebihi batas upload 30 MB.',
@@ -573,15 +573,15 @@
       let meta = job.message || t('renderWaiting');
       if (job.status === 'queued') meta = t('queuePosition') + ': ' + (job.queue_position || 1);
       if (job.status === 'rendering') meta = Math.round(Number(job.progress) || 0) + '% · ' + (job.message || t('renderProgress'));
-      if (job.status === 'done') meta = t('mp4Ready');
+      if (job.status === 'done') meta = job.downloaded ? t('downloaded') : (job.storage_expired ? t('expiredDrive') : (job.storage_ready === false ? t('uploadingDrive') : t('mp4Ready')));
 
       const progress = Number(job.progress) || 0;
       const error = job.status === 'failed'
         ? '<div class="job-error">' + escapeHtml(job.error || t('renderFailed')) + '</div>'
         : '';
-      const download = job.status === 'done'
+      const download = job.status === 'done' && job.storage_ready !== false && !job.downloaded
         ? '<button class="download-button" type="button" data-download-id="' + escapeHtml(job.id) + '">↓ &nbsp; ' + t('downloadMp4') + '</button>'
-        : '';
+        : (job.status === 'done' && !job.downloaded && !job.storage_expired ? '<button class="download-button" type="button" disabled>☁ &nbsp; ' + t('uploadingDrive') + '</button>' : '');
       const cancel = ['queued', 'rendering', 'cancelling'].includes(job.status)
         ? '<button class="cancel-job-button" type="button" data-cancel-id="' + escapeHtml(job.id) +
           '" aria-label="' + t('cancelJob') + '" title="' + t('cancelJob') + '"' +
@@ -658,7 +658,7 @@
     const results = await Promise.all(trackedJobIds.map(async (id) => {
       try {
         const job = await apiRequest(`/api/jobs/${encodeURIComponent(id)}`);
-        if (job.status === 'done' || job.status === 'failed') {
+        if (job.status === 'failed' || (job.status === 'done' && job.storage_ready !== false)) {
           const notificationKey = `${id}:${job.status}`;
           if (!notifiedJobStates.has(notificationKey)) {
             notifiedJobStates.add(notificationKey);
