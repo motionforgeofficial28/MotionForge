@@ -18,7 +18,7 @@ import httpx
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 DRIVE_API = "https://www.googleapis.com/drive/v3"
 DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
-FOLDER_NAME = "MotionForge Temp Renders"
+FOLDER_NAME = "Temporary Video Render"
 CHUNK_SIZE = 8 * 1024 * 1024  # 8 MiB; a multiple of Google's 256 KiB chunk unit.
 _TOKEN_LOCK = threading.RLock()
 
@@ -178,10 +178,11 @@ class GoogleDrive:
     def _ensure_folder(self, client: httpx.Client, access_token: str) -> str:
         token = self._read_token() or {}
         cached = token.get("folder_id")
-        if cached:
+        if cached and token.get("folder_name") == FOLDER_NAME:
             return str(cached)
         headers = {"Authorization": f"Bearer {access_token}"}
-        query = "name = 'MotionForge Temp Renders' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+        escaped_name = FOLDER_NAME.replace("\\", "\\\\").replace("'", "\\'")
+        query = f"name = '{escaped_name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
         try:
             response = client.get(
                 f"{DRIVE_API}/files",
@@ -203,8 +204,15 @@ class GoogleDrive:
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             raise GoogleDriveError("Unable to prepare the temporary MotionForge folder in Google Drive.") from exc
         token["folder_id"] = folder_id
+        token["folder_name"] = FOLDER_NAME
         self._write_token(token)
         return folder_id
+
+    def ensure_storage_folder(self) -> str:
+        """Create the configured temporary folder immediately after OAuth connects."""
+        access_token = self.access_token()
+        with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+            return self._ensure_folder(client, access_token)
 
     def _find_job_file(self, client: httpx.Client, access_token: str, job_id: str) -> str | None:
         query = f"appProperties has {{ key='motionforge_job_id' and value='{job_id}' }} and trashed = false"

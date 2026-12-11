@@ -203,6 +203,106 @@
     renderHistory();
   });
 
+  window.addEventListener('motionforge:queue-cleared', (event) => {
+    const ids = new Set((event.detail?.jobIds || []).map(String));
+    if (!ids.size) return;
+    const finishedAt = Date.now() / 1000;
+    historyItems = historyItems.map((item) => ids.has(item.id) && item.status === 'queued'
+      ? { ...item, status: 'cancelled', finished_at: finishedAt, error: '' }
+      : item);
+    persistHistory();
+    renderHistory();
+  });
+
+  const driveKeyInput = $('#driveSetupKey');
+  const driveState = $('#driveStorageState');
+  const driveMessage = $('#driveStorageMessage');
+  function getDriveSetupKey() {
+    return driveKeyInput?.value.trim() || '';
+  }
+  function driveRequest(path, options = {}) {
+    const key = getDriveSetupKey();
+    if (!key) throw new Error('Masukkan GOOGLE_DRIVE_SETUP_KEY terlebih dahulu.');
+    return motionForge.apiRequest(path, {
+      ...options,
+      headers: { ...(options.headers || {}), 'X-MotionForge-Setup-Key': key },
+    });
+  }
+  function setDriveState(label, offline = false) {
+    if (!driveState) return;
+    driveState.textContent = label;
+    driveState.classList.toggle('offline', offline);
+    driveState.classList.toggle('online', !offline);
+  }
+  async function refreshDriveStatus() {
+    if (!getDriveSetupKey()) {
+      driveMessage.textContent = 'Masukkan setup key admin untuk memeriksa status Google Drive.';
+      setDriveState('Belum diperiksa', true);
+      return;
+    }
+    const button = $('#driveCheckBtn');
+    if (button) button.disabled = true;
+    try {
+      const status = await driveRequest('/api/google-drive/status');
+      if (!status.configured) {
+        setDriveState('Credentials belum siap', true);
+        driveMessage.textContent = 'API belum dapat membaca credentials.json. Periksa mount secrets/google-drive di container API.';
+      } else if (!status.connected) {
+        setDriveState('Belum terhubung', true);
+        driveMessage.textContent = 'Credentials terbaca, tetapi OAuth belum terhubung. Klik Connect Google Drive.';
+      } else if (!status.folder_ready) {
+        setDriveState('Folder belum siap', true);
+        driveMessage.textContent = 'OAuth tersambung, tetapi folder Google Drive belum dapat dibuat. Periksa izin Drive API dan log container API.';
+      } else {
+        setDriveState('Google Drive connected');
+        driveMessage.textContent = `Folder siap: ${status.folder_name || 'Temporary Video Render'} · ${status.stored_files || 0} video tersimpan · ${status.pending_uploads || 0} upload menunggu.`;
+      }
+    } catch (error) {
+      setDriveState('Status gagal dibaca', true);
+      driveMessage.textContent = error.message || 'Tidak dapat membaca status Google Drive.';
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+  $('#driveCheckBtn')?.addEventListener('click', refreshDriveStatus);
+  $('#driveConnectBtn')?.addEventListener('click', async () => {
+    const button = $('#driveConnectBtn');
+    if (!getDriveSetupKey()) {
+      motionForge.showToast('Masukkan GOOGLE_DRIVE_SETUP_KEY terlebih dahulu.', true);
+      driveKeyInput?.focus();
+      return;
+    }
+    button.disabled = true;
+    try {
+      const result = await driveRequest('/api/google-drive/connect', { method: 'POST' });
+      if (!result?.authorization_url) throw new Error('URL otorisasi Google tidak diterima.');
+      window.location.assign(result.authorization_url);
+    } catch (error) {
+      motionForge.showToast(error.message || 'Gagal memulai koneksi Google Drive.', true);
+      button.disabled = false;
+    }
+  });
+
+  $('#clearQueueBtn')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    if (!getDriveSetupKey()) {
+      motionForge.showToast('Masukkan setup key admin di panel Google Drive terlebih dahulu.', true);
+      driveKeyInput?.focus();
+      return;
+    }
+    if (!window.confirm('Batalkan semua job yang masih menunggu? Render yang sedang aktif tidak akan dihentikan.')) return;
+    button.disabled = true;
+    try {
+      const result = await driveRequest('/api/queue/clear', { method: 'POST' });
+      motionForge.forgetJobs(result.job_ids || []);
+      motionForge.showToast(`${Number(result.cleared || 0)} job yang menunggu berhasil dibatalkan. Render aktif tetap berjalan.`);
+    } catch (error) {
+      motionForge.showToast(error.message || 'Gagal mengosongkan antrean.', true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   const presets = {
     youtube1080: { orientation: 'landscape', resolution: '1080', fps: '30' },
     youtube4k: { orientation: 'landscape', resolution: '2160', fps: '30' },

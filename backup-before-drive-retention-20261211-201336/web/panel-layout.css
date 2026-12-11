@@ -1,0 +1,417 @@
+/* MotionForge dashboard panel layout refresh */
+
+.workspace-grid {
+  grid-template-columns: minmax(0, 1.45fr) minmax(350px, .86fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.left-column,
+.right-column {
+  min-width: 0;
+  gap: 20px;
+}
+
+/* Render operations now live below the editor/settings workspace. */
+.studio-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  margin-top: 30px;
+}
+
+.dashboard-section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px 1px;
+}
+
+.dashboard-section-heading h2 {
+  margin: 0 0 5px;
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -.45px;
+}
+
+.dashboard-section-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dashboard-section-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+  color: #9badc2;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1.7px;
+  text-transform: uppercase;
+}
+
+.dashboard-section-kicker::before {
+  width: 17px;
+  height: 1px;
+  background: var(--accent);
+  content: "";
+}
+
+.studio-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 18px;
+}
+
+.studio-dashboard-grid > .monitor-panel {
+  grid-column: 1 / -1;
+}
+
+.studio-dashboard-grid > .queue-panel,
+.studio-dashboard-grid > .history-panel {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* A wide monitor gives metrics and active-job progress room to breathe. */
+.studio-dashboard .monitor-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, .9fr);
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px 18px 18px;
+}
+
+.studio-dashboard .monitor-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-content: stretch;
+  gap: 10px;
+}
+
+.studio-dashboard .monitor-metric {
+  min-height: 92px;
+  justify-content: center;
+  padding: 12px;
+}
+
+.studio-dashboard .monitor-metric strong {
+  font-size: clamp(14px, 1.25vw, 18px);
+}
+
+.studio-dashboard .monitor-active {
+  min-width: 0;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: 0;
+  padding: 14px;
+}
+
+.studio-dashboard .queue-body,
+.studio-dashboard .history-body {
+  min-height: 132px;
+  max-height: 390px;
+  overflow: auto;
+}
+
+.studio-dashboard .queue-body {
+  flex: 1;
+}
+
+.studio-dashboard .queue-footer {
+  min-height: 38px;
+  height: auto;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.studio-dashboard .history-body {
+  flex: 1;
+}
+
+.studio-dashboard .history-item {
+  padding: 12px;
+}
+
+.studio-dashboard .notice-card {
+  margin-top: 0;
+}
+
+/* Keep long IDs, error messages and translated labels inside their panels. */
+.studio-dashboard .panel-title-group {
+  min-width: 0;
+}
+
+.studio-dashboard .panel-title-group h2,
+.studio-dashboard .panel-title-group p {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(310px, .9fr);
+    gap: 16px;
+  }
+
+  .studio-dashboard-grid {
+    gap: 16px;
+  }
+
+  .studio-dashboard .monitor-content {
+    grid-template-columns: minmax(0, 1.2fr) minmax(245px, .9fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .right-column {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .settings-panel {
+    grid-row: auto;
+  }
+
+  .studio-dashboard {
+    margin-top: 25px;
+  }
+}
+
+@media (max-width: 680px) {
+  .studio-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 13px;
+  }
+
+  .studio-dashboard-grid > .monitor-panel {
+    grid-column: auto;
+  }
+
+  .studio-dashboard .monitor-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .studio-dashboard .monitor-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .studio-dashboard .monitor-metric {
+    min-height: 82px;
+    padding: 10px;
+  }
+
+  .studio-dashboard .monitor-active {
+    min-height: 112px;
+  }
+
+  .studio-dashboard .queue-body,
+  .studio-dashboard .history-body {
+    max-height: 340px;
+  }
+
+  .dashboard-section-heading h2 {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 420px) {
+  .studio-dashboard .queue-header,
+  .studio-dashboard .history-panel .queue-header {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .studio-dashboard .queue-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .studio-dashboard .monitor-state {
+    font-size: 7px;
+  }
+}
+
+/* Temporary Drive retention and protected queue administration controls. */
+.studio-dashboard-grid > .drive-storage-panel {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.queue-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.queue-clear-button,
+.drive-secondary-button,
+.drive-primary-button {
+  min-height: 31px;
+  border: 1px solid #34465a;
+  border-radius: 6px;
+  padding: 0 10px;
+  background: #1a2533;
+  color: #b9c8da;
+  font: 600 9px var(--font);
+  cursor: pointer;
+}
+.queue-clear-button {
+  border-color: rgba(255,124,131,.28);
+  background: rgba(255,124,131,.07);
+  color: #ffb1b5;
+}
+.queue-clear-button:hover:not(:disabled) {
+  border-color: rgba(255,124,131,.62);
+  background: rgba(255,124,131,.13);
+}
+.queue-clear-button:disabled,
+.drive-secondary-button:disabled,
+.drive-primary-button:disabled {
+  opacity: .5;
+  cursor: wait;
+}
+.drive-storage-state {
+  max-width: 180px;
+  border: 1px solid rgba(169,239,103,.24);
+  border-radius: 20px;
+  padding: 5px 9px;
+  background: rgba(169,239,103,.07);
+  color: #bde994;
+  font-size: 8px;
+  font-weight: 700;
+  text-align: center;
+}
+.drive-storage-state.offline {
+  border-color: rgba(255,124,131,.28);
+  background: rgba(255,124,131,.07);
+  color: #ff9da2;
+}
+.drive-storage-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(280px, .95fr);
+  gap: 18px;
+  padding: 16px 18px 18px;
+}
+.drive-storage-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.drive-storage-facts > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #2c3a4d;
+  border-radius: 7px;
+  padding: 12px;
+  background: #111a27;
+}
+.drive-storage-facts span {
+  color: #8192a7;
+  font-size: 8px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+.drive-storage-facts strong {
+  color: #dce7f4;
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.drive-admin-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid #2c3a4d;
+  border-radius: 7px;
+  padding: 12px;
+  background: #101824;
+}
+.drive-admin-controls > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #cbd7e5;
+  font-size: 9px;
+  font-weight: 700;
+}
+.drive-admin-controls > label small {
+  color: #7f91a8;
+  font-size: 8px;
+  font-weight: 400;
+}
+.drive-admin-controls input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  border: 1px solid #35465b;
+  border-radius: 6px;
+  outline: none;
+  padding: 0 10px;
+  background: #0d1520;
+  color: #e1eaf4;
+  font: 10px var(--mono);
+}
+.drive-admin-controls input:focus {
+  border-color: #8ba9ff;
+}
+.drive-admin-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.drive-primary-button {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #1b290e;
+}
+.drive-admin-controls p {
+  margin: 0;
+  color: #8192a7;
+  font-size: 8px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .drive-storage-content {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .drive-storage-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .drive-storage-facts > div {
+    gap: 5px;
+  }
+}
+@media (max-width: 420px) {
+  .queue-header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .drive-admin-actions > button {
+    flex: 1;
+  }
+}
+

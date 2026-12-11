@@ -573,15 +573,15 @@
       let meta = job.message || t('renderWaiting');
       if (job.status === 'queued') meta = t('queuePosition') + ': ' + (job.queue_position || 1);
       if (job.status === 'rendering') meta = Math.round(Number(job.progress) || 0) + '% · ' + (job.message || t('renderProgress'));
-      if (job.status === 'done') meta = job.downloaded ? t('downloaded') : (job.storage_expired ? t('expiredDrive') : (job.storage_ready === false ? t('uploadingDrive') : t('mp4Ready')));
+      if (job.status === 'done') meta = job.storage_expired ? t('expiredDrive') : (job.storage_ready === false ? t('uploadingDrive') : (job.storage_backend === 'google_drive' ? (language === 'id' ? 'Tersimpan di Drive · tersedia 24 jam' : 'Stored in Drive · available for 24 hours') : t('mp4Ready')));
 
       const progress = Number(job.progress) || 0;
       const error = job.status === 'failed'
         ? '<div class="job-error">' + escapeHtml(job.error || t('renderFailed')) + '</div>'
         : '';
-      const download = job.status === 'done' && job.storage_ready !== false && !job.downloaded
+      const download = job.status === 'done' && job.storage_ready !== false && !job.storage_expired
         ? '<button class="download-button" type="button" data-download-id="' + escapeHtml(job.id) + '">↓ &nbsp; ' + t('downloadMp4') + '</button>'
-        : (job.status === 'done' && !job.downloaded && !job.storage_expired ? '<button class="download-button" type="button" disabled>☁ &nbsp; ' + t('uploadingDrive') + '</button>' : '');
+        : (job.status === 'done' && !job.storage_expired ? '<button class="download-button" type="button" disabled>☁ &nbsp; ' + t('uploadingDrive') + '</button>' : '');
       const cancel = ['queued', 'rendering', 'cancelling'].includes(job.status)
         ? '<button class="cancel-job-button" type="button" data-cancel-id="' + escapeHtml(job.id) +
           '" aria-label="' + t('cancelJob') + '" title="' + t('cancelJob') + '"' +
@@ -715,7 +715,7 @@
     if (button) button.disabled = true;
     const url = apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`);
     window.location.assign(url);
-    showToast(language === 'id' ? 'Download dimulai. File sementara dibersihkan setelah terkirim.' : 'Download started. Your temporary file will be cleared after transfer.');
+    showToast(language === 'id' ? 'Download dimulai. Video tetap bisa diunduh berulang kali selama 24 jam.' : 'Download started. You can download this video again during its 24-hour retention period.');
     setTimeout(() => pollTrackedJobs(), 4500);
   }
 
@@ -905,6 +905,19 @@
       renderQueueCards(cachedJobs);
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(pollTrackedJobs, 2200);
+      pollTrackedJobs();
+    },
+    forgetJobs(jobIds) {
+      const ids = new Set((Array.isArray(jobIds) ? jobIds : []).map(String));
+      const removed = trackedJobIds.filter((id) => ids.has(id));
+      trackedJobIds = trackedJobIds.filter((id) => !ids.has(id));
+      currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
+      cachedJobs = cachedJobs.filter((job) => !ids.has(String(job.id)));
+      persistTrackedJobs();
+      renderQueueCards(cachedJobs);
+      window.dispatchEvent(new CustomEvent('motionforge:queue-cleared', { detail: { jobIds: [...ids] } }));
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = trackedJobIds.length ? setInterval(pollTrackedJobs, 2200) : null;
       pollTrackedJobs();
     },
   };

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0c1018">
+  <meta name="description" content="MotionForge — turn HTML into MP4, with soundtrack, motion controls and queued rendering.">
+  <title>MotionForge — HTML to MP4</title>
+  <link rel="icon" href="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Logo%20Main.jpg">
+  <link rel="stylesheet" href="./styles.css?v=20261211-drive-retention">
+  <link rel="stylesheet" href="./panel-layout.css?v=20261211-drive-retention">
+  <script src="./config.js"></script>
+  <script defer src="./app.js?v=20261211-drive-retention"></script>
+  <script defer src="./public-release.js"></script>
+  <script defer src="./studio.js?v=20261211-drive-retention"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="MotionForge home">
+        <img class="brand-logo" src="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Logo%20Main.jpg" alt="MotionForge logo" onerror="this.hidden=true">
+        <span class="brand-wordmark">Motion<span>Forge</span></span>
+        <span class="brand-version">STUDIO</span>
+      </a>
+      <div class="topbar-right">
+        <span class="server-indicator"><i id="serverDot" class="status-dot"></i><span id="serverStatus" data-i18n="connecting">Checking availability</span></span>
+        <label class="language-select-wrap" aria-label="Language">
+          <span class="language-icon">◎</span>
+          <select id="languageSelect" class="language-select">
+            <option value="en">English</option>
+            <option value="id">Bahasa Indonesia</option>
+          </select>
+        </label>
+      </div>
+    </header>
+
+    <main id="top" class="main-content">
+      <section class="intro-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span><span data-i18n="workspaceLabel">HTML MOTION WORKSPACE</span></div>
+          <h1 data-i18n="headline">Bring your HTML to life.</h1>
+          <p class="intro-copy" data-i18n="intro">Build in the browser, preview the motion, then render a downloadable MP4.</p>
+        </div>
+        <div class="intro-meta">
+          <span class="meta-chip"><span class="chip-mark"></span><span data-i18n="localRender">MP4 video creation</span></span>
+          <span class="meta-note" data-i18n="noInstall">No desktop app required</span>
+        </div>
+      </section>
+
+      <section class="workspace-grid">
+        <div class="left-column">
+          <section class="panel editor-panel">
+            <div class="panel-heading">
+              <div class="panel-title-group">
+                <span class="panel-index">01</span>
+                <div><h2 data-i18n="codeTitle">HTML source</h2><p data-i18n="codeSubtitle">Paste a complete HTML document or a fragment.</p></div>
+              </div>
+              <div class="heading-actions">
+                <button class="text-button" id="loadExampleBtn" type="button" data-i18n="loadExample">Load example</button>
+                <button class="icon-button" id="clearCodeBtn" type="button" title="Clear code" aria-label="Clear code"><span>×</span></button>
+              </div>
+            </div>
+            <div class="editor-toolbar">
+              <div class="file-tab"><span class="html-mark">&lt;/&gt;</span><span>index.html</span><span class="tab-dirty" id="dirtyMark"></span></div>
+              <div class="editor-info"><span id="lineCount">1 line</span><span class="toolbar-divider"></span><span data-i18n="editorHint">HTML · CSS · JavaScript</span></div>
+            </div>
+            <div class="editor-wrap">
+              <div class="line-gutter" id="lineGutter">1</div>
+              <textarea id="htmlCode" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="HTML code editor"></textarea>
+            </div>
+            <div class="editor-footer">
+              <span class="editor-footer-left"><span class="footer-dot"></span><span data-i18n="clientSideEditor">Lightweight browser editor</span></span>
+              <span id="codeSize">0 B</span>
+            </div>
+          </section>
+
+          <section class="panel preview-panel">
+            <div class="panel-heading preview-heading">
+              <div class="panel-title-group">
+                <span class="panel-index">02</span>
+                <div><h2 data-i18n="previewTitle">Preview</h2><p data-i18n="previewSubtitle">Check timing and layout before rendering.</p></div>
+              </div>
+              <div class="preview-aspect-switch" role="group" aria-label="Preview aspect ratio">
+                <button type="button" class="aspect-button active" data-preview-aspect="landscape" aria-pressed="true"><span class="landscape-icon"></span><span data-i18n="landscape">Landscape</span></button>
+                <button type="button" class="aspect-button" data-preview-aspect="portrait" aria-pressed="false"><span class="portrait-icon"></span><span data-i18n="portrait">Portrait</span></button>
+              </div>
+            </div>
+            <div class="preview-stage-wrap">
+              <div class="preview-stage landscape" id="previewStage">
+                <div class="preview-placeholder" id="previewPlaceholder">
+                  <div class="placeholder-mark"><span></span><span></span><span></span></div>
+                  <strong data-i18n="previewEmptyTitle">Your canvas is ready</strong>
+                  <span data-i18n="previewEmptyCopy">Add HTML, then press Start preview.</span>
+                </div>
+                <iframe id="previewFrame" title="HTML preview" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+                <div class="preview-loading" id="previewLoading" hidden><span class="spinner"></span><span data-i18n="updatingPreview">Updating preview…</span></div>
+              </div>
+              <div class="preview-caption"><span class="live-dot"></span><span data-i18n="reducedPreview">Live preview · browser resolution</span><span class="caption-spacer"></span><span id="previewClock">00:00</span></div>
+            </div>
+            <div class="preview-controls">
+              <div class="transport-controls">
+                <button class="transport-button primary-transport" id="previewPlayBtn" type="button"><span class="play-symbol">▶</span><span data-i18n="start">Start</span></button>
+                <button class="transport-button" id="previewStopBtn" type="button" disabled><span class="stop-symbol"></span><span data-i18n="stop">Stop</span></button>
+                <button class="transport-button" id="previewRestartBtn" type="button"><span class="restart-symbol">↻</span><span data-i18n="restart">Restart</span></button>
+              </div>
+              <button class="text-button refresh-preview" id="refreshPreviewBtn" type="button"><span class="refresh-symbol">⟳</span><span data-i18n="refreshPreview">Refresh preview</span></button>
+            </div>
+          </section>
+        </div>
+
+        <aside class="right-column">
+          <section class="panel settings-panel">
+            <div class="panel-heading settings-heading">
+              <div class="panel-title-group">
+                <span class="panel-index">03</span>
+                <div><h2 data-i18n="renderSettings">Render settings</h2><p data-i18n="renderSettingsSubtitle">Define your MP4 output.</p></div>
+              </div>
+              <span class="settings-icon">⌘</span>
+            </div>
+
+            <div class="settings-content">
+              <div class="setting-block">
+                <div class="setting-label-row"><label data-i18n="orientation">Orientation</label><span class="setting-unit" data-i18n="outputFrame">OUTPUT FRAME</span></div>
+                <div class="segmented-control" id="renderOrientation" role="group" aria-label="Render orientation">
+                  <button type="button" class="segment active" data-orientation="landscape" aria-pressed="true"><span class="landscape-icon"></span><span data-i18n="landscape">Landscape</span></button>
+                  <button type="button" class="segment" data-orientation="portrait" aria-pressed="false"><span class="portrait-icon"></span><span data-i18n="portrait">Portrait</span></button>
+                </div>
+              </div>
+
+              <div class="setting-block preset-setting">
+                <div class="setting-label-row"><label for="renderPreset">Render preset</label><span class="setting-unit">ONE-CLICK</span></div>
+                <div class="select-shell"><select id="renderPreset">
+                  <option value="custom" selected>Custom settings</option>
+                  <option value="youtube1080">YouTube · 1080p Landscape</option>
+                  <option value="youtube4k">YouTube · 4K Landscape</option>
+                  <option value="shorts1080">Shorts / Reels · 1080p</option>
+                  <option value="shorts4k">Shorts / Reels · 4K</option>
+                  <option value="cinema24">Cinematic · 24 FPS</option>
+                  <option value="smooth60">Smooth · 60 FPS</option>
+                </select><span class="select-chevron">⌄</span></div>
+              </div>
+
+              <div class="setting-two-col">
+                <div class="setting-block compact-setting">
+                  <label for="resolutionSelect" data-i18n="resolution">Resolution</label>
+                  <div class="select-shell"><select id="resolutionSelect"><option value="480">480p · SD</option><option value="720">720p · HD</option><option value="1080" selected>1080p · FHD</option><option value="1440">1440p · 2K</option><option value="2160">2160p · 4K</option></select><span class="select-chevron">⌄</span></div>
+                </div>
+                <div class="setting-block compact-setting">
+                  <label for="fpsSelect" data-i18n="frameRate">Frame rate</label>
+                  <div class="select-shell"><select id="fpsSelect"><option value="15">15 FPS</option><option value="24">24 FPS</option><option value="30" selected>30 FPS</option><option value="48">48 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option></select><span class="select-chevron">⌄</span></div>
+                </div>
+              </div>
+
+              <div class="setting-block duration-setting">
+                <div class="setting-label-row"><label for="durationInput" data-i18n="duration">Duration</label><span class="setting-unit" data-i18n="seconds">SECONDS</span></div>
+                <div class="duration-row"><div class="number-input-shell"><input id="durationInput" type="number" min="1" max="600" step="0.1" value="10"><span class="input-suffix">sec</span></div><button class="subtle-button" id="followAudioBtn" type="button" disabled><span>↗</span><span data-i18n="followAudio">Follow soundtrack</span></button></div>
+                <p class="field-hint" id="durationHint" data-i18n="durationHint">Choose a duration between 1 and 600 seconds.</p>
+              </div>
+
+              <div class="section-divider"></div>
+
+              <div class="setting-block soundtrack-block">
+                <div class="setting-label-row"><label data-i18n="soundtrack">Soundtrack</label><span class="setting-unit optional-tag" data-i18n="optional">OPTIONAL</span></div>
+                <label class="upload-zone" id="uploadZone" for="soundtrackInput">
+                  <input id="soundtrackInput" type="file" accept=".mp3,audio/mpeg" hidden>
+                  <span class="upload-icon">↑</span>
+                  <span class="upload-copy"><strong data-i18n="uploadMp3">Upload MP3 file</strong><small data-i18n="uploadHint">MP3 only · maximum 30 MB</small></span>
+                  <span class="upload-action" data-i18n="browse">Browse</span>
+                </label>
+                <div class="audio-file-row" id="audioFileRow" hidden><span class="audio-file-icon">♫</span><span class="audio-file-name" id="audioFileName">soundtrack.mp3</span><span class="audio-file-size" id="audioFileSize"></span><button type="button" id="removeAudioBtn" class="remove-audio" aria-label="Remove soundtrack">×</button></div>
+                <div class="audio-controls" id="audioControls" hidden>
+                  <div class="volume-row"><label for="volumeRange" data-i18n="volume">Volume</label><div class="range-wrap"><input id="volumeRange" type="range" min="0" max="100" value="100"><output id="volumeValue">100%</output></div></div>
+                  <div class="setting-two-col fade-fields">
+                    <div class="setting-block compact-setting"><label for="audioFadeIn" data-i18n="audioFadeIn">Audio fade in</label><div class="number-input-shell small-number"><input id="audioFadeIn" type="number" min="0" max="120" step="0.1" value="0"><span class="input-suffix">sec</span></div></div>
+                    <div class="setting-block compact-setting"><label for="audioFadeOut" data-i18n="audioFadeOut">Audio fade out</label><div class="number-input-shell small-number"><input id="audioFadeOut" type="number" min="0" max="120" step="0.1" value="0"><span class="input-suffix">sec</span></div></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="section-divider"></div>
+
+              <div class="setting-block">
+                <div class="setting-label-row"><label data-i18n="videoFade">Video fade</label><span class="setting-unit" data-i18n="fadeAnimation">ANIMATION</span></div>
+                <div class="setting-two-col fade-fields">
+                  <div class="setting-block compact-setting"><label for="videoFadeIn" data-i18n="fadeIn">Fade in</label><div class="number-input-shell small-number"><input id="videoFadeIn" type="number" min="0" max="120" step="0.1" value="0"><span class="input-suffix">sec</span></div></div>
+                  <div class="setting-block compact-setting"><label for="videoFadeOut" data-i18n="fadeOut">Fade out</label><div class="number-input-shell small-number"><input id="videoFadeOut" type="number" min="0" max="120" step="0.1" value="0"><span class="input-suffix">sec</span></div></div>
+                </div>
+              </div>
+
+              <div class="render-action-wrap">
+                <button id="renderBtn" class="render-button" type="button"><span class="render-button-mark">◈</span><span data-i18n="renderMp4">Render MP4</span><span class="render-arrow">→</span></button>
+                <button id="quickPreviewBtn" class="render-button quick-preview-button" type="button"><span class="render-button-mark">▷</span><span>Quick Preview · 5 sec / 720p</span></button>
+                <p class="render-note"><span class="lock-symbol">⌑</span><span data-i18n="renderNote">Estimated time adapts to your output settings.</span></p>
+                <div id="turnstileContainer" class="turnstile-container" hidden></div>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="studio-dashboard" aria-labelledby="operationsTitle">
+        <div class="dashboard-section-heading">
+          <div>
+            <div class="dashboard-section-kicker">RENDER OPERATIONS</div>
+            <h2 id="operationsTitle">Render operations</h2>
+            <p>Monitor worker health, manage queued jobs and review recent render activity.</p>
+          </div>
+        </div>
+        <div class="studio-dashboard-grid">
+          <section class="panel monitor-panel" id="monitorPanel">
+            <div class="queue-header">
+              <div class="panel-title-group"><span class="panel-index">04</span><div><h2>Live Render Monitor</h2><p>Worker health and resource usage</p></div></div>
+              <span class="monitor-state" id="monitorState">Connecting</span>
+            </div>
+            <div class="monitor-content">
+              <div class="monitor-metrics">
+                <div class="monitor-metric"><span>CPU</span><strong id="monitorCpu">—</strong><small id="monitorCpuLimit">Worker</small></div>
+                <div class="monitor-metric"><span>RAM</span><strong id="monitorRam">—</strong><small id="monitorRamLimit">Worker memory</small></div>
+                <div class="monitor-metric"><span>Disk free</span><strong id="monitorDisk">—</strong><small>Render storage</small></div>
+                <div class="monitor-metric"><span>Queue</span><strong id="monitorQueued">0</strong><small id="monitorQueueMeta">Waiting · active</small></div>
+              </div>
+              <div class="monitor-active">
+                <div class="monitor-active-head"><strong id="monitorActiveTitle">No active render</strong><span id="monitorActivePercent">—</span></div>
+                <div class="progress-track monitor-progress"><div class="progress-fill" id="monitorProgressFill" style="width:0%"></div></div>
+                <p id="monitorActiveMessage">The worker status will appear here.</p>
+                <span id="monitorElapsed">—</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel queue-panel">
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">05</span><div><h2 data-i18n="renderQueue">Advanced render queue</h2><p data-i18n="queueSubtitle">Prioritise, lower priority or cancel queued jobs.</p></div></div><div class="queue-header-actions"><span class="queue-count" id="queueCount">0</span><button id="clearQueueBtn" class="queue-clear-button" type="button">Clear waiting</button></div></div>
+            <div class="queue-body" id="queueBody"><div class="queue-empty"><span class="queue-empty-icon">≋</span><span data-i18n="queueEmpty">No active render jobs.</span></div></div>
+            <div class="queue-footer"><span class="queue-worker"><i class="status-dot working-dot"></i><span data-i18n="singleWorker">Sequential rendering</span></span><span data-i18n="autoCleanup">Files expire after 24 hours</span></div>
+          </section>
+
+          <section class="panel history-panel">
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">06</span><div><h2>Render history &amp; error logs</h2><p>Recent jobs saved in this browser</p></div></div><button id="clearHistoryBtn" class="text-button" type="button">Clear history</button></div>
+            <div class="history-body" id="historyBody"><div class="queue-empty">No render history yet.</div></div>
+          </section>
+          <section class="panel drive-storage-panel" id="driveStoragePanel">
+            <div class="queue-header">
+              <div class="panel-title-group"><span class="panel-index">07</span><div><h2>Google Drive temporary storage</h2><p>Private render files · automatic cleanup after 24 hours</p></div></div>
+              <span class="drive-storage-state" id="driveStorageState">Belum diperiksa</span>
+            </div>
+            <div class="drive-storage-content">
+              <div class="drive-storage-facts">
+                <div><span>Folder</span><strong>Temporary Video Render</strong></div>
+                <div><span>Masa simpan</span><strong>24 jam sejak upload berhasil</strong></div>
+                <div><span>Download</span><strong>Bisa berkali-kali sampai kedaluwarsa</strong></div>
+              </div>
+              <div class="drive-admin-controls">
+                <label for="driveSetupKey">Admin setup key <small>Nilai GOOGLE_DRIVE_SETUP_KEY dari file .env API</small></label>
+                <input id="driveSetupKey" type="password" autocomplete="off" spellcheck="false" placeholder="Masukkan setup key admin">
+                <div class="drive-admin-actions">
+                  <button id="driveCheckBtn" type="button" class="drive-secondary-button">Check status</button>
+                  <button id="driveConnectBtn" type="button" class="drive-primary-button">Connect Google Drive</button>
+                </div>
+                <p id="driveStorageMessage" role="status">Masukkan setup key untuk memeriksa koneksi atau menghubungkan Google Drive. Key hanya dipakai selama halaman ini terbuka.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+          <section class="notice-card"><span class="notice-icon">i</span><p data-i18n="securityNotice">External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.</p></section>
+      </section>
+
+      <footer class="site-footer"><span>© <span id="yearNow"></span> MotionForge</span><span data-i18n="footerNote">Made for motion on every screen.</span><a href="https://github.com/motionforgeofficial28/MotionForge" target="_blank" rel="noreferrer">GitHub ↗</a></footer>
+    </main>
+  </div>
+  <audio id="previewAudio" preload="metadata"></audio>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
