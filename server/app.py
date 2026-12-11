@@ -72,6 +72,10 @@ class RenderSettings(BaseModel):
     audio_fade_out: float = Field(default=0, ge=0)
 
 
+class PriorityUpdate(BaseModel):
+    priority: int = Field(ge=-1, le=1)
+
+
 MAX_REQUEST_BYTES = MAX_HTML_BYTES + MAX_AUDIO_BYTES + (2 * 1024 * 1024)
 
 
@@ -176,6 +180,8 @@ def init_db(recover_interrupted: bool = False) -> None:
             "queue_number": "ALTER TABLE jobs ADD COLUMN queue_number INTEGER",
             "client_timezone": "ALTER TABLE jobs ADD COLUMN client_timezone TEXT NOT NULL DEFAULT 'Asia/Jakarta'",
             "cleanup_requested": "ALTER TABLE jobs ADD COLUMN cleanup_requested INTEGER NOT NULL DEFAULT 0",
+            "priority": "ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0",
+            "is_preview": "ALTER TABLE jobs ADD COLUMN is_preview INTEGER NOT NULL DEFAULT 0",
         }
         for column, statement in migrations.items():
             if column not in columns:
@@ -206,9 +212,24 @@ def init_db(recover_interrupted: bool = False) -> None:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS worker_heartbeat (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                last_seen REAL NOT NULL
+                last_seen REAL NOT NULL,
+                metrics_json TEXT NOT NULL DEFAULT '{}'
             )
         """)
+        heartbeat_columns = {row["name"] for row in connection.execute("PRAGMA table_info(worker_heartbeat)").fetchall()}
+        if "metrics_json" not in heartbeat_columns:
+            connection.execute("ALTER TABLE worker_heartbeat ADD COLUMN metrics_json TEXT NOT NULL DEFAULT '{}'")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS job_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                level TEXT NOT NULL DEFAULT 'info',
+                event_type TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, id)")
         if recover_interrupted:
             # Only the render worker calls this: an API-only restart must not mutate a live render.
             connection.execute(
@@ -238,6 +259,13 @@ def enqueue_webhook_event(connection: sqlite3.Connection, job_id: str, event_typ
     connection.execute(
         "INSERT INTO webhook_outbox (job_id, event_type, event_at, created_at) VALUES (?, ?, ?, ?)",
         (job_id, event_type, event_at, time.time()),
+    )
+
+
+def record_job_event(connection: sqlite3.Connection, job_id: str, event_type: str, detail: str = "", level: str = "info") -> None:
+    connection.execute(
+        "INSERT INTO job_events (job_id, created_at, level, event_type, detail) VALUES (?, ?, ?, ?, ?)",
+        (job_id, time.time(), level, event_type[:32], detail[:700]),
     )
 
 
@@ -286,10 +314,14 @@ def set_progress(job_id: str, value: float, message: str) -> None:
         row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row or row["status"] in {"cancelling", "cancelled"}:
             raise RenderCancelled("Render dibatalkan pengguna.")
+        previous_bucket = int(float(row["progress"] or 0) // 10)
+        current_value = max(0, min(100, value))
         updated = connection.execute(
             "UPDATE jobs SET progress = ?, message = ? WHERE id = ? AND status = 'rendering'",
-            (max(0, min(100, value)), message[:180], job_id),
+            (current_value, message[:180], job_id),
         )
+        if int(current_value // 10) > previous_bucket:
+            record_job_event(connection, job_id, "progress", f"{current_value:.0f}% · {message}", "progress")
         if updated.rowcount != 1:
             raise RenderCancelled("Render dibatalkan pengguna.")
 
@@ -317,15 +349,24 @@ def claim_next_job():
         now = time.time()
         # Prefer lower pixel-frame workloads. A 30-minute aging override prevents starvation.
         aged = [row for row in rows if now - float(row["created_at"]) >= 1800]
-        chosen = min(aged, key=lambda row: row["created_at"]) if aged else min(
-            rows, key=lambda row: (render_workload(row), row["created_at"])
-        )
+        if aged:
+            chosen = min(aged, key=lambda row: row["created_at"])
+        else:
+            chosen = min(
+                rows,
+                key=lambda row: (
+                    -(2 if int(row["is_preview"] or 0) else int(row["priority"] or 0)),
+                    render_workload(row),
+                    row["created_at"],
+                ),
+            )
         connection.execute(
             "UPDATE jobs SET status = 'rendering', started_at = ?, progress = 1, message = 'Menyiapkan render' WHERE id = ?",
             (now, chosen["id"]),
         )
         started = connection.execute("SELECT * FROM jobs WHERE id = ?", (chosen["id"],)).fetchone()
         enqueue_webhook_event(connection, chosen["id"], "rendering", now)
+        record_job_event(connection, chosen["id"], "rendering", "Worker mulai memproses job.")
         connection.commit()
         return dict(started)
 
@@ -346,6 +387,13 @@ def finish_job(job_id: str, status: str, message: str, error: str | None = None)
         )
         if status in {"done", "failed", "cancelled"}:
             enqueue_webhook_event(connection, job_id, "finished", now)
+            record_job_event(
+                connection,
+                job_id,
+                status,
+                message if not error else f"{message}: {error}",
+                "error" if status == "failed" else ("warning" if status == "cancelled" else "success"),
+            )
     if status in {"failed", "cancelled"}:
         (job_dir(job_id) / "motionforge.mp4").unlink(missing_ok=True)
 
@@ -621,10 +669,27 @@ def public_job(row: sqlite3.Row | dict) -> dict:
     with db() as connection:
         position = 0
         if row["status"] == "queued":
-            position = connection.execute(
-                "SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND created_at <= ?",
-                (row["created_at"],),
-            ).fetchone()[0]
+            waiting = connection.execute("SELECT * FROM jobs WHERE status = 'queued'").fetchall()
+            now = time.time()
+            aged = [item for item in waiting if now - float(item["created_at"]) >= 1800]
+            ordered_aged = sorted(aged, key=lambda item: item["created_at"])
+            unaged = sorted(
+                [item for item in waiting if item["id"] not in {aged_item["id"] for aged_item in aged}],
+                key=lambda item: (
+                    -(2 if int(item["is_preview"] or 0) else int(item["priority"] or 0)),
+                    render_workload(item),
+                    item["created_at"],
+                ),
+            )
+            ordered = ordered_aged + unaged if aged else sorted(
+                waiting,
+                key=lambda item: (
+                    -(2 if int(item["is_preview"] or 0) else int(item["priority"] or 0)),
+                    render_workload(item),
+                    item["created_at"],
+                ),
+            )
+            position = next((index for index, item in enumerate(ordered, 1) if item["id"] == row["id"]), 0)
     payload = {
         "id": row["id"],
         "status": row["status"],
@@ -637,6 +702,9 @@ def public_job(row: sqlite3.Row | dict) -> dict:
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
         "estimated_total_seconds": estimate_render_seconds(row["settings_json"]),
+        "settings": json.loads(row["settings_json"]),
+        "priority": int(row["priority"] or 0) if "priority" in row.keys() else 0,
+        "is_preview": bool(row["is_preview"]) if "is_preview" in row.keys() else False,
         "expires_at": row["expires_at"],
     }
     if row["status"] == "done":
@@ -672,12 +740,72 @@ def render_claimed_job(job: dict) -> None:
         finish_job(job_id, "failed", "Render gagal", str(exc)[:1200])
 
 
+_cpu_sample: tuple[float, int] | None = None
+
+
+def _read_cgroup_text(name: str) -> str | None:
+    try:
+        return Path("/sys/fs/cgroup", name).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+def collect_worker_metrics() -> dict:
+    global _cpu_sample
+    now_mono = time.monotonic()
+    metrics: dict[str, float | int | None] = {
+        "cpu_percent": None,
+        "cpu_limit_cores": None,
+        "memory_used_bytes": None,
+        "memory_limit_bytes": None,
+        "memory_percent": None,
+        "disk_free_bytes": None,
+        "disk_total_bytes": None,
+    }
+    cpu_stat = _read_cgroup_text("cpu.stat")
+    cpu_max = _read_cgroup_text("cpu.max")
+    if cpu_stat:
+        usage = next((int(line.split()[1]) for line in cpu_stat.splitlines() if line.startswith("usage_usec ")), None)
+        if cpu_max and cpu_max != "max":
+            try:
+                quota, period = map(int, cpu_max.split()[:2])
+                if quota > 0 and period > 0:
+                    metrics["cpu_limit_cores"] = round(quota / period, 2)
+            except (ValueError, ZeroDivisionError):
+                pass
+        if usage is not None and _cpu_sample:
+            previous_time, previous_usage = _cpu_sample
+            elapsed = max(0.001, now_mono - previous_time)
+            cores = float(metrics["cpu_limit_cores"] or 1.0)
+            metrics["cpu_percent"] = round(max(0.0, min(100.0, ((usage - previous_usage) / 1_000_000 / elapsed / cores) * 100)), 1)
+        if usage is not None:
+            _cpu_sample = (now_mono, usage)
+
+    memory_current = _read_cgroup_text("memory.current")
+    memory_max = _read_cgroup_text("memory.max")
+    if memory_current and memory_current.isdigit():
+        metrics["memory_used_bytes"] = int(memory_current)
+    if memory_max and memory_max.isdigit():
+        metrics["memory_limit_bytes"] = int(memory_max)
+    if metrics["memory_used_bytes"] is not None and metrics["memory_limit_bytes"]:
+        metrics["memory_percent"] = round(metrics["memory_used_bytes"] / metrics["memory_limit_bytes"] * 100, 1)
+
+    try:
+        disk = shutil.disk_usage(RENDER_ROOT)
+        metrics["disk_free_bytes"] = disk.free
+        metrics["disk_total_bytes"] = disk.total
+    except OSError:
+        pass
+    return metrics
+
+
 def touch_worker_heartbeat() -> None:
+    metrics_json = json.dumps(collect_worker_metrics(), separators=(",", ":"))
     with db() as connection:
         connection.execute(
-            "INSERT INTO worker_heartbeat (id, last_seen) VALUES (1, ?) "
-            "ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen",
-            (time.time(),),
+            "INSERT INTO worker_heartbeat (id, last_seen, metrics_json) VALUES (1, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, metrics_json = excluded.metrics_json",
+            (time.time(), metrics_json),
         )
 
 
@@ -749,12 +877,52 @@ async def config():
     }
 
 
+@app.get("/api/monitor")
+async def monitor_status():
+    now = time.time()
+    with db() as connection:
+        heartbeat = connection.execute(
+            "SELECT last_seen, metrics_json FROM worker_heartbeat WHERE id = 1"
+        ).fetchone()
+        counts = {
+            status: connection.execute("SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)).fetchone()[0]
+            for status in ("queued", "rendering", "cancelling")
+        }
+        active = connection.execute(
+            "SELECT status, progress, message, started_at, settings_json, is_preview FROM jobs WHERE status = 'rendering' ORDER BY started_at DESC LIMIT 1"
+        ).fetchone()
+    last_seen = float(heartbeat["last_seen"]) if heartbeat else 0.0
+    try:
+        metrics = json.loads(heartbeat["metrics_json"] or "{}") if heartbeat else {}
+    except (TypeError, json.JSONDecodeError):
+        metrics = {}
+    active_payload = None
+    if active:
+        active_payload = {
+            "progress": float(active["progress"] or 0),
+            "message": active["message"],
+            "started_at": active["started_at"],
+            "elapsed_seconds": max(0, now - float(active["started_at"] or now)),
+            "estimated_total_seconds": estimate_render_seconds(active["settings_json"]),
+            "is_preview": bool(active["is_preview"]),
+        }
+    return {
+        "worker_online": bool(last_seen and now - last_seen <= 8),
+        "heartbeat_age_seconds": round(now - last_seen, 1) if last_seen else None,
+        "metrics": metrics,
+        "queue": {**counts, "worker_count": 1},
+        "active_job": active_payload,
+    }
+
+
 @app.get("/api/queue")
 async def queue_status():
     with db() as connection:
-        queued = connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0]
-        rendering = connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'rendering'").fetchone()[0]
-    return {"queued": queued, "rendering": rendering, "worker_count": 1}
+        counts = {
+            status: connection.execute("SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)).fetchone()[0]
+            for status in ("queued", "rendering", "cancelling", "done", "failed", "cancelled")
+        }
+    return {**counts, "worker_count": 1, "active": counts["rendering"]}
 
 
 @app.post("/api/jobs")
@@ -765,6 +933,7 @@ async def create_job(
     soundtrack: UploadFile | None = File(default=None),
     turnstile_token: str | None = Form(default=None),
     client_timezone: str = Form(default="Asia/Jakarta"),
+    preview_only: bool = Form(default=False),
 ):
     verify_origin(request)
     remote_ip = request.client.host if request.client else "unknown"
@@ -822,6 +991,21 @@ async def create_job(
 
         if parsed.duration > MAX_DURATION_SECONDS:
             raise HTTPException(status_code=422, detail="Durasi maksimum adalah 600 detik (10 menit).")
+        if preview_only:
+            parsed.duration = min(5.0, parsed.duration)
+            parsed.resolution = str(min(720, int(parsed.resolution)))
+            parsed.fps = min(30, parsed.fps)
+            for fade_in_name, fade_out_name in (
+                ("video_fade_in", "video_fade_out"),
+                ("audio_fade_in", "audio_fade_out"),
+            ):
+                fade_in_value = float(getattr(parsed, fade_in_name))
+                fade_out_value = float(getattr(parsed, fade_out_name))
+                total_fade = fade_in_value + fade_out_value
+                if total_fade > parsed.duration and total_fade > 0:
+                    scale = parsed.duration / total_fade
+                    setattr(parsed, fade_in_name, fade_in_value * scale)
+                    setattr(parsed, fade_out_name, fade_out_value * scale)
         if parsed.video_fade_in + parsed.video_fade_out > parsed.duration:
             raise HTTPException(status_code=422, detail="Total durasi fade video tidak boleh melebihi durasi video.")
         if parsed.audio_fade_in + parsed.audio_fade_out > parsed.duration:
@@ -848,15 +1032,21 @@ async def create_job(
             connection.execute(
                 """INSERT INTO jobs (
                     id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip,
-                    user_number,queue_number,client_timezone
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    user_number,queue_number,client_timezone,priority,is_preview
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(),
                     str(html_path), str(audio_path) if audio_path else None, remote_ip,
-                    user_number, queue_number, timezone_name,
+                    user_number, queue_number, timezone_name, 0, 1 if preview_only else 0,
                 ),
             )
             enqueue_webhook_event(connection, job_id, "queued", now)
+            record_job_event(
+                connection,
+                job_id,
+                "queued",
+                "Quick Preview masuk antrean." if preview_only else "Render penuh masuk antrean.",
+            )
     except Exception:
         remove_job_files(job_id)
         raise
@@ -874,6 +1064,37 @@ async def get_job(job_id: str):
         raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
     return public_job(row)
 
+
+@app.get("/api/jobs/{job_id}/logs")
+async def get_job_logs(job_id: str):
+    with db() as connection:
+        exists = connection.execute("SELECT id FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Riwayat job tidak ditemukan atau sudah dihapus.")
+        rows = connection.execute(
+            "SELECT id, created_at, level, event_type, detail FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 80",
+            (job_id,),
+        ).fetchall()
+    return {"job_id": job_id, "logs": [dict(row) for row in reversed(rows)]}
+
+
+@app.post("/api/jobs/{job_id}/priority")
+async def update_job_priority(job_id: str, body: PriorityUpdate):
+    if body.priority not in {-1, 0, 1}:
+        raise HTTPException(status_code=422, detail="Prioritas harus -1, 0, atau 1.")
+    with db() as connection:
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+        if row["status"] != "queued":
+            raise HTTPException(status_code=409, detail="Prioritas hanya bisa diubah saat job masih mengantre.")
+        connection.execute("UPDATE jobs SET priority = ? WHERE id = ?", (body.priority, job_id))
+        label = {-1: "Rendah", 0: "Normal", 1: "Tinggi"}[body.priority]
+        record_job_event(connection, job_id, "priority", f"Prioritas antrean diubah menjadi {label}.")
+        updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return public_job(updated)
+
+
 @app.delete("/api/jobs/{job_id}")
 async def cancel_job(job_id: str):
     with db() as connection:
@@ -889,11 +1110,13 @@ async def cancel_job(job_id: str):
                 (cancelled_at, cancelled_at + 86400, job_id),
             )
             enqueue_webhook_event(connection, job_id, "finished", cancelled_at)
+            record_job_event(connection, job_id, "cancelled", "Job dibatalkan sebelum render dimulai.", "warning")
         elif row["status"] == "rendering":
             connection.execute(
                 "UPDATE jobs SET status = 'cancelling', message = 'Membatalkan render…' WHERE id = ?",
                 (job_id,),
             )
+            record_job_event(connection, job_id, "cancelling", "Permintaan pembatalan diterima.", "warning")
         elif row["status"] == "cancelling":
             pass
     with db() as connection:
