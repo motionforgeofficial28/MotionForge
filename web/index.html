@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#0c1018">
   <meta name="description" content="MotionForge — turn HTML into MP4, with soundtrack, motion controls and queued rendering.">
   <title>MotionForge — HTML to MP4</title>
-  <link rel="icon" href="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Logo%20Main.jpg">
-  <link rel="stylesheet" href="./styles.css?v=20261212-local">
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Favicon.png">
+  <link rel="stylesheet" href="./styles.css?v=20261212-language-ui">
   <link rel="stylesheet" href="./panel-layout.css?v=20261212-local-layout">
   <script src="./config.js"></script>
   <script defer src="./app.js?v=20261212-local"></script>
@@ -24,12 +24,21 @@
       </a>
       <div class="topbar-right">
         <span class="server-indicator"><i id="serverDot" class="status-dot"></i><span id="serverStatus" data-i18n="connecting">Checking availability</span></span>
-        <label class="language-select-wrap" aria-label="Language">
-          <span class="language-icon">◎</span>
-          <select id="languageSelect" class="language-select">
-            <option value="en">English</option>
-            <option value="id">Bahasa Indonesia</option>
-          </select>
+        <label class="language-select-wrap" aria-label="Interface language">
+          <span class="language-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"></path>
+            </svg>
+          </span>
+          <span class="language-select-copy">
+            <span class="language-eyebrow">LANGUAGE</span>
+            <select id="languageSelect" class="language-select" aria-label="Select interface language">
+              <option value="en">English</option>
+              <option value="id">Bahasa Indonesia</option>
+            </select>
+          </span>
+          <span class="language-chevron" aria-hidden="true">âŒ„</span>
         </label>
       </div>
     </header>
