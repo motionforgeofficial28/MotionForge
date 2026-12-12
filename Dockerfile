@@ -14,10 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends tzdata ffmpeg c
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY server /app/server
-RUN mkdir -p /app/web/renders_temp /app/data /var/lib/motionforge-google-drive \
+RUN mkdir -p /app/web/renders_temp /app/data \
     && groupadd --gid 10001 motionforge \
     && useradd --uid 10001 --gid 10001 --home-dir /tmp --shell /usr/sbin/nologin motionforge \
-    && chown -R motionforge:motionforge /app /ms-playwright /var/lib/motionforge-google-drive
+    && chown -R motionforge:motionforge /app /ms-playwright
 
 USER 10001:10001
 EXPOSE 3000

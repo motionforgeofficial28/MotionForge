@@ -62,10 +62,10 @@
       uploadHint: 'MP3 only · maximum 30 MB', browse: 'Browse', volume: 'Volume', audioFadeIn: 'Audio fade in', audioFadeOut: 'Audio fade out',
       videoFade: 'Video fade', fadeAnimation: 'ANIMATION', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimated time adapts to your output settings.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed in queue order.',
-      queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Files expire after 24 hours',
+      queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Home-server files are removed after 24 hours', localStorageTitle: 'Temporary storage on the home server', localStorageCopy: 'Your MP4 stays on the render server, can be downloaded repeatedly, and is automatically deleted after 24 hours.',
       securityNotice: 'External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.',
       footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
-      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingDrive: 'Preparing your MP4 for download…', expiredDrive: 'The 24-hour storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded',
+      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingLocal: 'Preparing the MP4 on the render server…', expiredLocal: 'The 24-hour temporary storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded · still available for 24 hours', deleteResult: 'Delete result', deleteConfirm: 'Delete this render result from the server? This cannot be undone.', expiresIn: 'Available for', storageUnavailable: 'The MP4 is no longer available on the render server.',
       queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
       emptyCode: 'Add your HTML code first.', badApi: 'Rendering is currently unavailable. Please try again later.',
       uploadFirst: 'Upload an MP3 soundtrack first.', fileTooLarge: 'The MP3 exceeds the 30 MB upload limit.',
@@ -74,7 +74,7 @@
       serverConfigMissing: 'Rendering is currently unavailable. Please try again later.',
       antiBotMissing: 'Anti-bot verification is required. Configure the public and secret Turnstile keys.',
       needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 600 seconds.',
-      cancelJob: 'Cancel render', deleteResult: 'Delete this result', cancelling: 'Cancelling…', cancelled: 'Cancelled',
+      cancelJob: 'Cancel render', cancelling: 'Cancelling…', cancelled: 'Cancelled',
       prioritize: '↑ Prioritise', lowerPriority: '↓ Lower priority', priorityNormal: 'Normal', priorityHigh: 'High priority', priorityLow: 'Low priority',
       previewJob: 'Quick Preview', changePriorityError: 'Could not change queue priority.',
       fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the rendering limits.',
@@ -99,10 +99,10 @@
       uploadHint: 'Hanya MP3 · maksimum 30 MB', browse: 'Pilih file', volume: 'Volume', audioFadeIn: 'Fade in audio', audioFadeOut: 'Fade out audio',
       videoFade: 'Fade video', fadeAnimation: 'ANIMASI', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimasi waktu disesuaikan dengan pengaturan video.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses sesuai urutan antrean.',
-      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File dihapus setelah 24 jam',
+      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File di home server dihapus setelah 24 jam', localStorageTitle: 'Penyimpanan sementara di home server', localStorageCopy: 'MP4 tetap tersimpan di server, bisa diunduh berulang kali, dan otomatis dihapus setelah 24 jam.',
       securityNotice: 'Permintaan jaringan eksternal dari HTML yang dikirim diblokir selama proses render. Sematkan aset langsung di HTML.',
       footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
-      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingDrive: 'Menyiapkan MP4 untuk diunduh…', expiredDrive: 'Masa simpan 24 jam telah berakhir.', failed: 'Render gagal', downloaded: 'Terunduh',
+      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingLocal: 'Menyiapkan MP4 di home server…', expiredLocal: 'Masa penyimpanan sementara 24 jam sudah berakhir.', failed: 'Render gagal', downloaded: 'Sudah diunduh · tetap tersedia selama 24 jam', deleteResult: 'Hapus hasil', deleteConfirm: 'Hapus hasil render ini dari server? Tindakan ini tidak bisa dibatalkan.', expiresIn: 'Tersedia selama', storageUnavailable: 'File MP4 sudah tidak tersedia di home server.',
       queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
       emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       uploadFirst: 'Upload soundtrack MP3 terlebih dahulu.', fileTooLarge: 'File MP3 melebihi batas upload 30 MB.',
@@ -111,7 +111,7 @@
       serverConfigMissing: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       antiBotMissing: 'Verifikasi anti-bot wajib aktif. Atur public key dan secret key Turnstile.',
       needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 600 detik.',
-      cancelJob: 'Batalkan render', deleteResult: 'Hapus hasil ini', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan',
+      cancelJob: 'Batalkan render', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan',
       prioritize: '↑ Prioritaskan', lowerPriority: '↓ Turunkan prioritas', priorityNormal: 'Normal', priorityHigh: 'Prioritas tinggi', priorityLow: 'Prioritas rendah',
       previewJob: 'Quick Preview', changePriorityError: 'Gagal mengubah prioritas antrean.',
       fadeRange: 'Total durasi fade tidak boleh melebihi durasi video.',
@@ -178,13 +178,50 @@
     $('#serverStatus').textContent = text;
   };
   const apiUrl = (path) => `${apiBase}${path}`;
+  const JOB_TOKENS_STORAGE_KEY = 'motionforge-job-access-tokens';
+  function readJobTokens() {
+    try {
+      const parsed = JSON.parse(readStorage(JOB_TOKENS_STORAGE_KEY, '{}'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) { return {}; }
+  }
+  let jobAccessTokens = readJobTokens();
+  function persistJobTokens() {
+    const entries = Object.entries(jobAccessTokens).slice(-300);
+    jobAccessTokens = Object.fromEntries(entries);
+    writeStorage(JOB_TOKENS_STORAGE_KEY, JSON.stringify(jobAccessTokens));
+  }
+  function rememberJobCredential(job) {
+    if (!job || !job.id || typeof job.access_token !== 'string' || !job.access_token) return;
+    jobAccessTokens[job.id] = job.access_token;
+    delete job.access_token;
+    persistJobTokens();
+  }
+  function forgetJobCredential(jobId) {
+    delete jobAccessTokens[jobId];
+    persistJobTokens();
+  }
+  function jobHeaders(jobId, headers = {}) {
+    const result = { ...headers };
+    const token = jobAccessTokens[jobId];
+    if (token) result['X-MotionForge-Job-Token'] = token;
+    return result;
+  }
   const apiRequest = async (path, options = {}) => {
     const response = await fetch(apiUrl(path), options);
     const contentType = response.headers.get('content-type') || '';
     const payload = contentType.includes('application/json') ? await response.json() : null;
-    if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(payload?.detail || `HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
     return payload;
   };
+  const jobRequest = (jobId, path, options = {}) => apiRequest(path, {
+    ...options,
+    headers: jobHeaders(jobId, options.headers || {}),
+  });
 
   function applyLanguage() {
     document.documentElement.lang = language === 'id' ? 'id' : 'en';
@@ -555,6 +592,14 @@
     });
   }
 
+  function formatExpiryRemaining(expiresAt) {
+    const seconds = Math.max(0, Math.floor(Number(expiresAt) - Date.now() / 1000));
+    if (!Number.isFinite(seconds) || seconds <= 0) return '0m';
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return hours > 0 ? `${hours}h ${minutes}m` : `${Math.max(1, minutes)}m`;
+  }
+
   function renderQueueCards(jobs = []) {
     const body = $('#queueBody');
     cachedJobs = jobs;
@@ -573,23 +618,24 @@
       let meta = job.message || t('renderWaiting');
       if (job.status === 'queued') meta = t('queuePosition') + ': ' + (job.queue_position || 1);
       if (job.status === 'rendering') meta = Math.round(Number(job.progress) || 0) + '% · ' + (job.message || t('renderProgress'));
-      if (job.status === 'done') meta = job.storage_expired ? t('expiredDrive') : (job.storage_ready === false ? t('uploadingDrive') : (job.storage_backend === 'google_drive' ? (language === 'id' ? 'Tersedia selama 24 jam' : 'Available for 24 hours') : t('mp4Ready')));
+      if (job.status === 'done') meta = job.storage_expired ? t('expiredLocal') : (job.storage_ready ? t('mp4Ready') + ' · ' + t('expiresIn') + ' ' + formatExpiryRemaining(job.expires_at) : t('storageUnavailable'));
 
       const progress = Number(job.progress) || 0;
       const error = job.status === 'failed'
         ? '<div class="job-error">' + escapeHtml(job.error || t('renderFailed')) + '</div>'
         : '';
-      const download = job.status === 'done' && job.storage_ready !== false && !job.storage_expired
+      const download = job.status === 'done' && job.storage_ready
         ? '<button class="download-button" type="button" data-download-id="' + escapeHtml(job.id) + '">↓ &nbsp; ' + t('downloadMp4') + '</button>'
-        : (job.status === 'done' && !job.storage_expired ? '<button class="download-button" type="button" disabled>☁ &nbsp; ' + t('uploadingDrive') + '</button>' : '');
+        : '';
+      const deleteResult = ['done', 'failed', 'cancelled'].includes(job.status)
+        ? '<button class="job-delete-button" type="button" data-delete-result-id="' + escapeHtml(job.id) + '">× &nbsp; ' + t('deleteResult') + '</button>'
+        : '';
+      const resultActions = (download || deleteResult)
+        ? '<div class="job-result-actions">' + download + deleteResult + '</div>' : '';
       const cancel = ['queued', 'rendering', 'cancelling'].includes(job.status)
         ? '<button class="cancel-job-button" type="button" data-cancel-id="' + escapeHtml(job.id) +
           '" aria-label="' + t('cancelJob') + '" title="' + t('cancelJob') + '"' +
           (job.status === 'cancelling' ? ' disabled' : '') + '>×</button>'
-        : '';
-      const deleteResult = ['done', 'failed', 'cancelled'].includes(job.status)
-        ? '<button class="delete-result-button" type="button" data-delete-result-id="' + escapeHtml(job.id) +
-          '" aria-label="' + t('deleteResult') + '" title="' + t('deleteResult') + '">⌫</button>'
         : '';
       const priorityControl = job.status === 'queued'
         ? '<div class="queue-priority-actions">' +
@@ -618,20 +664,20 @@
       return '<div class="job-card" data-job-card-id="' + escapeHtml(job.id) + '">' +
         '<div class="job-card-top"><span class="job-name">' + (job.is_preview ? escapeHtml(t('previewJob')) + ' · ' : '') + 'MotionForge-' + escapeHtml(String(job.id).slice(0, 8)) +
         '.mp4</span><span class="job-card-actions"><span class="job-status ' + statusClass + '">' + escapeHtml(statusText) +
-        '</span>' + cancel + deleteResult + '</span></div>' +
+        '</span>' + cancel + '</span></div>' +
         '<div class="job-meta">' + escapeHtml(meta) + '</div>' + priorityControl + liveTime +
         '<div class="progress-track"><div class="progress-fill" style="width:' +
-        Math.max(0, Math.min(100, progress)) + '%"></div></div>' + error + download + '</div>';
+        Math.max(0, Math.min(100, progress)) + '%"></div></div>' + error + resultActions + '</div>';
     }).join('');
 
     body.querySelectorAll('[data-download-id]').forEach((button) => {
       button.addEventListener('click', () => downloadJob(button.dataset.downloadId, button));
     });
-    body.querySelectorAll('[data-cancel-id]').forEach((button) => {
-      button.addEventListener('click', () => cancelJob(button.dataset.cancelId, button));
-    });
     body.querySelectorAll('[data-delete-result-id]').forEach((button) => {
       button.addEventListener('click', () => deleteJobResult(button.dataset.deleteResultId, button));
+    });
+    body.querySelectorAll('[data-cancel-id]').forEach((button) => {
+      button.addEventListener('click', () => cancelJob(button.dataset.cancelId, button));
     });
     body.querySelectorAll('[data-priority-id]').forEach((button) => {
       button.addEventListener('click', () => updateJobPriority(
@@ -664,7 +710,7 @@
     }
     const results = await Promise.all(trackedJobIds.map(async (id) => {
       try {
-        const job = await apiRequest(`/api/jobs/${encodeURIComponent(id)}`);
+        const job = await jobRequest(id, `/api/jobs/${encodeURIComponent(id)}`);
         if (job.status === 'failed' || (job.status === 'done' && job.storage_ready !== false)) {
           const notificationKey = `${id}:${job.status}`;
           if (!notifiedJobStates.has(notificationKey)) {
@@ -674,12 +720,13 @@
         }
         return { id, job };
       } catch (error) {
-        if (error.message.includes('404')) return { id, gone: true };
+        if (error.status === 404 || error.message.includes('404')) return { id, gone: true };
         return { id, error: true };
       }
     }));
     const goneIds = new Set(results.filter((item) => item.gone).map((item) => item.id));
     trackedJobIds = trackedJobIds.filter((id) => !goneIds.has(id));
+    goneIds.forEach(forgetJobCredential);
     currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
     persistTrackedJobs();
     const validJobs = results.filter((item) => item.job).map((item) => item.job);
@@ -691,7 +738,7 @@
     if (!jobId || (button && button.disabled)) return;
     if (button) button.disabled = true;
     try {
-      await apiRequest('/api/jobs/' + encodeURIComponent(jobId), { method: 'DELETE' });
+      await jobRequest(jobId, '/api/jobs/' + encodeURIComponent(jobId), { method: 'DELETE' });
       showToast(language === 'id' ? 'Permintaan pembatalan render dikirim.' : 'Render cancellation requested.');
       await pollTrackedJobs();
     } catch (error) {
@@ -704,7 +751,7 @@
     if (!jobId || ![-1, 0, 1].includes(priority)) return;
     if (button) button.disabled = true;
     try {
-      await apiRequest('/api/jobs/' + encodeURIComponent(jobId) + '/priority', {
+      await jobRequest(jobId, '/api/jobs/' + encodeURIComponent(jobId) + '/priority', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ priority }),
@@ -717,39 +764,93 @@
     }
   }
 
+  async function downloadJob(jobId, button = null) {
+    if (!jobId || (button && button.disabled)) return;
+    if (button) button.disabled = true;
+    let writable = null;
+    try {
+      const filename = `MotionForge-${String(jobId).slice(0, 8)}.mp4`;
+      // Prefer a streaming save on browsers that support the File System Access API.
+      // The fallback uses a Blob for browsers without a save-file picker.
+      let saveHandle = null;
+      if (typeof window.showSaveFilePicker === 'function') {
+        saveHandle = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }],
+        });
+        writable = await saveHandle.createWritable();
+      }
+      const response = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`), {
+        headers: jobHeaders(jobId),
+      });
+      if (!response.ok) {
+        let detail = `HTTP ${response.status}`;
+        try { detail = (await response.json()).detail || detail; } catch (_) {}
+        const error = new Error(detail);
+        error.status = response.status;
+        throw error;
+      }
+      if (writable && response.body) {
+        const reader = response.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            await writable.write(value);
+          }
+          await writable.close();
+          writable = null;
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      }
+      showToast(language === 'id'
+        ? 'Download selesai dimulai. File tetap tersedia sampai masa 24 jam berakhir.'
+        : 'Download started. The file remains available until its 24-hour expiry.');
+    } catch (error) {
+      if (writable) {
+        try { await writable.abort(); } catch (_) {}
+      }
+      if (error?.name === 'AbortError') return;
+      showToast(error.message || t('storageUnavailable'), true);
+    } finally {
+      if (button) button.disabled = false;
+      setTimeout(() => pollTrackedJobs(), 1200);
+    }
+  }
+
+
   async function deleteJobResult(jobId, button = null) {
     if (!jobId || (button && button.disabled)) return;
-    const prompt = language === 'id'
-      ? 'Hapus hasil render ini? Hanya file untuk render ini yang dihapus; hasil user lain tetap aman.'
-      : 'Delete this render result? Only this job file will be deleted; other users are untouched.';
-    if (!window.confirm(prompt)) return;
+    const confirmed = window.confirm(t('deleteConfirm'));
+    if (!confirmed) return;
     if (button) button.disabled = true;
     try {
-      const result = await apiRequest('/api/jobs/' + encodeURIComponent(jobId) + '/result', { method: 'DELETE' });
-      const id = String(jobId);
-      trackedJobIds = trackedJobIds.filter((item) => item !== id);
+      await jobRequest(jobId, `/api/jobs/${encodeURIComponent(jobId)}/result`, { method: 'DELETE' });
+      trackedJobIds = trackedJobIds.filter((id) => id !== jobId);
+      forgetJobCredential(jobId);
       currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
-      cachedJobs = cachedJobs.filter((job) => String(job.id) !== id);
       persistTrackedJobs();
+      cachedJobs = cachedJobs.filter((job) => job.id !== jobId);
       renderQueueCards(cachedJobs);
-      window.dispatchEvent(new CustomEvent('motionforge:job-deleted', { detail: { jobId: id } }));
-      showToast(result?.pending
-        ? (language === 'id' ? 'Penghapusan render ini dijadwalkan. File user lain tidak disentuh.' : 'Deletion for this job is queued. Other users are untouched.')
-        : (language === 'id' ? 'Hasil render ini berhasil dihapus.' : 'This render result was deleted.'));
+      showToast(language === 'id' ? 'Hasil render ini sudah dihapus dari home server.' : 'This render result was deleted from the home server.');
+      await pollTrackedJobs();
     } catch (error) {
-      showToast(error.message || t('deleteResult'), true);
+      showToast(error.message || t('storageUnavailable'), true);
       if (button) button.disabled = false;
     }
   }
 
-  async function downloadJob(jobId, button = null) {
-    if (!jobId) return;
-    if (button) button.disabled = true;
-    const url = apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`);
-    window.location.assign(url);
-    showToast(language === 'id' ? 'Download dimulai. Video tetap bisa diunduh berulang kali selama 24 jam.' : 'Download started. You can download this video again during its 24-hour retention period.');
-    setTimeout(() => pollTrackedJobs(), 4500);
-  }
 
   async function submitRender() {
     if (!apiBase || apiBase.includes('REPLACE-WITH')) {
@@ -791,6 +892,7 @@
     $('#renderBtn').innerHTML = '<span class="spinner"></span><span>' + (language === 'id' ? 'Mengirim job…' : 'Submitting job…') + '</span>';
     try {
       const job = await apiRequest('/api/jobs', { method: 'POST', body: form });
+      rememberJobCredential(job);
       currentJobId = job.id;
       if (!trackedJobIds.includes(job.id)) trackedJobIds.push(job.id);
       persistTrackedJobs();
@@ -924,12 +1026,14 @@
 
   window.MotionForge = {
     apiRequest,
+    jobRequest,
     showToast,
     getTurnstileToken: () => turnstileToken,
     isTurnstileRequired: () => Boolean(serverConfig?.turnstile_required),
     getLanguage: () => language,
     trackJob(job) {
       if (!job || !job.id) return;
+      rememberJobCredential(job);
       currentJobId = job.id;
       if (!trackedJobIds.includes(job.id)) trackedJobIds.push(job.id);
       persistTrackedJobs();
@@ -937,19 +1041,6 @@
       renderQueueCards(cachedJobs);
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(pollTrackedJobs, 2200);
-      pollTrackedJobs();
-    },
-    forgetJobs(jobIds) {
-      const ids = new Set((Array.isArray(jobIds) ? jobIds : []).map(String));
-      const removed = trackedJobIds.filter((id) => ids.has(id));
-      trackedJobIds = trackedJobIds.filter((id) => !ids.has(id));
-      currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
-      cachedJobs = cachedJobs.filter((job) => !ids.has(String(job.id)));
-      persistTrackedJobs();
-      renderQueueCards(cachedJobs);
-      window.dispatchEvent(new CustomEvent('motionforge:queue-cleared', { detail: { jobIds: [...ids] } }));
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = trackedJobIds.length ? setInterval(pollTrackedJobs, 2200) : null;
       pollTrackedJobs();
     },
   };

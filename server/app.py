@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import hmac
+import hashlib
 import logging
 import secrets
 import shutil
@@ -22,12 +23,11 @@ from typing import Iterator, Literal
 import httpx
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pydantic import BaseModel, Field, ValidationError
 
 from .renderer import render_video
-from .google_drive import GoogleDrive, GoogleDriveError
 
 ROOT = Path(__file__).resolve().parent.parent
 RENDER_ROOT = Path(os.getenv("RENDER_DIR", str(ROOT / "web" / "renders_temp"))).resolve()
@@ -38,6 +38,7 @@ MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(30 * 1024 * 1024)))
 MAX_DURATION_SECONDS = 600
 MAX_QUEUE_SIZE = int(os.getenv("MAX_QUEUE_SIZE", "12"))
 MAX_JOBS_PER_IP_HOUR = int(os.getenv("MAX_JOBS_PER_IP_HOUR", "12"))
+MIN_FREE_RENDER_BYTES = int(os.getenv("MIN_FREE_RENDER_BYTES", str(512 * 1024 * 1024)))
 REQUIRE_TURNSTILE = os.getenv("REQUIRE_TURNSTILE", "true").lower() == "true"
 RUN_WORKER = os.getenv("RUN_WORKER", "true").lower() == "true"
 TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
@@ -132,7 +133,7 @@ app.add_middleware(
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Turnstile-Token", "X-MotionForge-Setup-Key"],
+    allow_headers=["Content-Type", "X-Turnstile-Token", "X-MotionForge-Job-Token"],
     max_age=600,
 )
 
@@ -140,7 +141,6 @@ _ip_submissions: dict[str, deque[float]] = defaultdict(deque)
 _worker_task: asyncio.Task | None = None
 _heartbeat_task: asyncio.Task | None = None
 _webhook_task: asyncio.Task | None = None
-_drive_task: asyncio.Task | None = None
 
 
 @contextmanager
@@ -187,20 +187,15 @@ def init_db(recover_interrupted: bool = False) -> None:
             "cleanup_requested": "ALTER TABLE jobs ADD COLUMN cleanup_requested INTEGER NOT NULL DEFAULT 0",
             "priority": "ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0",
             "is_preview": "ALTER TABLE jobs ADD COLUMN is_preview INTEGER NOT NULL DEFAULT 0",
-            "drive_file_id": "ALTER TABLE jobs ADD COLUMN drive_file_id TEXT",
-            "drive_upload_status": "ALTER TABLE jobs ADD COLUMN drive_upload_status TEXT NOT NULL DEFAULT 'local'",
-            "drive_upload_attempts": "ALTER TABLE jobs ADD COLUMN drive_upload_attempts INTEGER NOT NULL DEFAULT 0",
-            "drive_upload_next_attempt_at": "ALTER TABLE jobs ADD COLUMN drive_upload_next_attempt_at REAL NOT NULL DEFAULT 0",
-            "drive_uploaded_at": "ALTER TABLE jobs ADD COLUMN drive_uploaded_at REAL",
-            "drive_upload_error": "ALTER TABLE jobs ADD COLUMN drive_upload_error TEXT",
-            "drive_output_size_bytes": "ALTER TABLE jobs ADD COLUMN drive_output_size_bytes INTEGER",
-            "drive_delete_pending": "ALTER TABLE jobs ADD COLUMN drive_delete_pending INTEGER NOT NULL DEFAULT 0",
-            "drive_delete_requested_at": "ALTER TABLE jobs ADD COLUMN drive_delete_requested_at REAL NOT NULL DEFAULT 0",
-            "drive_download_active": "ALTER TABLE jobs ADD COLUMN drive_download_active INTEGER NOT NULL DEFAULT 0",
+            "access_token_hash": "ALTER TABLE jobs ADD COLUMN access_token_hash TEXT",
+            "active_downloads": "ALTER TABLE jobs ADD COLUMN active_downloads INTEGER NOT NULL DEFAULT 0",
         }
         for column, statement in migrations.items():
             if column not in columns:
                 connection.execute(statement)
+        # Remove unused cloud-storage metadata structures from older releases.
+        connection.execute("DROP INDEX IF EXISTS idx_jobs_drive_upload")
+        connection.execute("DROP TABLE IF EXISTS google_drive_oauth_states")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS job_counters (
                 name TEXT PRIMARY KEY,
@@ -245,27 +240,14 @@ def init_db(recover_interrupted: bool = False) -> None:
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, id)")
-        connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_drive_upload ON jobs(status, drive_upload_status, drive_upload_next_attempt_at)")
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS google_drive_oauth_states (
-                state TEXT PRIMARY KEY,
-                created_at REAL NOT NULL
-            )
-        """)
         if not recover_interrupted:
-            # If the API was restarted during a cloud upload, retry it safely. The
-            # Drive uploader tags each file with its job ID to avoid duplicate files.
+            # A restarted API has no active file streams; clear stale download leases.
+            connection.execute("UPDATE jobs SET active_downloads = 0")
+            # Preserve the original 24-hour expiry for completed legacy jobs.
             connection.execute(
-                "UPDATE jobs SET drive_upload_status = 'retry', drive_upload_next_attempt_at = 0, expires_at = NULL WHERE drive_upload_status = 'uploading'"
+                "UPDATE jobs SET expires_at = COALESCE(expires_at, finished_at + 86400) "
+                "WHERE status IN ('done','failed','cancelled') AND finished_at IS NOT NULL"
             )
-            connection.execute(
-                "UPDATE jobs SET expires_at = NULL WHERE status = 'done' AND output_path IS NOT NULL AND drive_file_id IS NULL AND drive_upload_status IN ('local','pending','retry')"
-            )
-            # An interrupted stream must not leave a transfer counter behind.
-            connection.execute("UPDATE jobs SET drive_download_active = 0")
-            # Older releases set drive_delete_pending after the first download.
-            # Clear those legacy marks, but retain explicit user delete requests.
-            connection.execute("UPDATE jobs SET drive_delete_pending = 0 WHERE drive_file_id IS NOT NULL AND drive_delete_requested_at <= 0")
         if recover_interrupted:
             # Only the render worker calls this: an API-only restart must not mutate a live render.
             connection.execute(
@@ -288,7 +270,13 @@ def job_dir(job_id: str) -> Path:
 
 
 def remove_job_files(job_id: str) -> None:
+    # The job ID is a server-generated UUID hex string; this removes only its folder.
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
+
+
+def job_output_file(job_id: str) -> Path:
+    # Never trust an arbitrary database path for a public job's file operations.
+    return job_dir(job_id) / "motionforge.mp4"
 
 
 def enqueue_webhook_event(connection: sqlite3.Connection, job_id: str, event_type: str, event_at: float) -> None:
@@ -305,179 +293,87 @@ def record_job_event(connection: sqlite3.Connection, job_id: str, event_type: st
     )
 
 
+JOB_ACCESS_HEADER = "X-MotionForge-Job-Token"
+
+
+def require_job_access(request: Request, row: sqlite3.Row | dict) -> None:
+    """Verify the per-job bearer token. Legacy jobs retain UUID-as-capability access."""
+    try:
+        expected_hash = row["access_token_hash"]
+    except (KeyError, IndexError):
+        expected_hash = None
+    if not expected_hash:
+        return
+    supplied = request.headers.get(JOB_ACCESS_HEADER, "").strip()
+    if not supplied:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan atau akses tidak valid.")
+    supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(str(expected_hash), supplied_hash):
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan atau akses tidak valid.")
+
+
 def cleanup_expired() -> None:
+    """Remove only each expired job's own files; never clear the shared render root."""
     now = time.time()
-    with db() as connection:
-        rows = connection.execute(
-            """SELECT j.id FROM jobs j
-               WHERE j.expires_at IS NOT NULL AND j.expires_at <= ?
-                 AND j.status IN ('done','failed','cancelled')
-                 AND j.drive_file_id IS NULL
-                 AND NOT (j.status = 'done' AND j.output_path IS NOT NULL AND j.drive_upload_status IN ('local','pending','retry','uploading'))
-                 AND NOT EXISTS (
-                     SELECT 1 FROM webhook_outbox w
-                     WHERE w.job_id = j.id AND w.sent_at IS NULL AND w.attempts < ?
-                 )""",
-            (now, MAX_WEBHOOK_ATTEMPTS),
-        ).fetchall()
-        for row in rows:
-            remove_job_files(row["id"])
-            connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (row["id"],))
-            connection.execute("DELETE FROM job_events WHERE job_id = ?", (row["id"],))
-            connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
-
-
-# Google Drive storage is managed by the network-enabled API process only.
-def _drive_setup_key(request: Request) -> None:
-    expected = os.getenv("GOOGLE_DRIVE_SETUP_KEY", "").strip()
-    supplied = request.headers.get("X-MotionForge-Setup-Key", "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="Set GOOGLE_DRIVE_SETUP_KEY in the API .env before using Drive administration endpoints.")
-    if not supplied or not hmac.compare_digest(supplied, expected):
-        raise HTTPException(status_code=403, detail="Setup key tidak valid.")
-
-
-def _drive_schedule_local_jobs() -> None:
-    """Queue completed local MP4s for upload after OAuth is available."""
-    with db() as connection:
-        connection.execute(
-            """UPDATE jobs SET drive_upload_status = 'pending', drive_upload_next_attempt_at = 0, expires_at = NULL
-               WHERE status = 'done' AND output_path IS NOT NULL AND drive_file_id IS NULL
-                 AND drive_upload_status = 'local'"""
-        )
-
-def _drive_claim_upload() -> dict | None:
-    now = time.time()
+    # Claim expired jobs under a write lock. This prevents a new download lease
+    # from starting after cleanup has decided that active_downloads is zero.
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute(
-            """SELECT * FROM jobs
-               WHERE status = 'done' AND output_path IS NOT NULL AND drive_file_id IS NULL
-                 AND drive_upload_status IN ('pending','retry')
-                 AND drive_upload_next_attempt_at <= ?
-               ORDER BY finished_at ASC LIMIT 1""",
-            (now,),
-        ).fetchone()
-        if not row:
-            connection.commit()
-            return None
-        connection.execute(
-            "UPDATE jobs SET drive_upload_status = 'uploading', drive_upload_attempts = drive_upload_attempts + 1, drive_upload_error = NULL, expires_at = NULL WHERE id = ?",
-            (row["id"],),
-        )
-        claimed = connection.execute("SELECT * FROM jobs WHERE id = ?", (row["id"],)).fetchone()
-        record_job_event(connection, row["id"], "drive_upload", "Mengunggah MP4 ke penyimpanan sementara Google Drive.")
-        connection.commit()
-        return dict(claimed)
-
-def _drive_upload_failed(job: dict, exc: Exception) -> None:
-    now = time.time()
-    attempts = int(job.get("drive_upload_attempts") or 1)
-    delay = min(3600, 15 * (2 ** min(max(0, attempts - 1), 8)))
-    error_name = type(exc).__name__[:80]
-    with db() as connection:
-        connection.execute(
-            """UPDATE jobs SET drive_upload_status = 'retry', drive_upload_next_attempt_at = ?,
-               drive_upload_error = ?, expires_at = NULL WHERE id = ? AND drive_upload_status = 'uploading'""",
-            (now + delay, error_name, job["id"]),
-        )
-        record_job_event(connection, job["id"], "drive_upload_retry", f"Upload Drive gagal ({error_name}); akan dicoba ulang.", "warning")
-
-def _drive_upload_succeeded(job: dict, drive_file_id: str, drive: GoogleDrive) -> None:
-    output_path = Path(job["output_path"])
-    size = int(job.get("drive_output_size_bytes") or (output_path.stat().st_size if output_path.is_file() else 0))
-    uploaded_at = time.time()
-    with db() as connection:
-        updated = connection.execute(
-            """UPDATE jobs SET drive_file_id = ?, drive_upload_status = 'uploaded', drive_uploaded_at = ?,\n               drive_output_size_bytes = ?, drive_upload_error = NULL, output_path = NULL,\n               expires_at = ?, message = 'MP4 siap diunduh dari Google Drive'\n               WHERE id = ? AND drive_upload_status = 'uploading'""",
-            (drive_file_id, uploaded_at, size, uploaded_at + 86400, job["id"]),
-        )
-        if updated.rowcount:
-            record_job_event(connection, job["id"], "drive_uploaded", "Upload MP4 terverifikasi. Salinan lokal dihapus; file Drive kedaluwarsa 24 jam setelah upload.", "success")
-    if updated.rowcount:
-        try:
-            output_path.unlink(missing_ok=True)
-        except OSError:
-            logging.getLogger(__name__).warning("Could not remove the local MP4 after verified Drive upload.")
-    else:
-        # The job was removed or changed while the upload was finishing; do not
-        # leave an orphaned cloud file behind.
-        try:
-            drive.delete_file(drive_file_id)
-        except GoogleDriveError:
-            logging.getLogger(__name__).warning("An unclaimed MotionForge Drive upload could not be deleted immediately.")
-
-
-def _drive_cleanup_expired(drive: GoogleDrive) -> None:
-    now = time.time()
-    with db() as connection:
-        rows = connection.execute(
-            """SELECT id, drive_file_id FROM jobs WHERE drive_file_id IS NOT NULL\n               AND drive_download_active = 0\n               AND (drive_delete_requested_at > 0 OR (expires_at IS NOT NULL AND expires_at <= ?))\n               ORDER BY expires_at ASC LIMIT 20""",
+        candidates = connection.execute(
+            """SELECT id FROM jobs
+               WHERE status IN ('done','failed','cancelled')
+                 AND COALESCE(active_downloads, 0) = 0
+                 AND ((expires_at IS NOT NULL AND expires_at <= ?) OR cleanup_requested = 1)""",
             (now,),
         ).fetchall()
-    for row in rows:
-        job_id = str(row["id"])
-        file_id = str(row["drive_file_id"])
-        try:
-            drive.delete_file(file_id)
-        except GoogleDriveError:
-            logging.getLogger(__name__).warning("Temporary Google Drive cleanup will be retried for a MotionForge job.")
-            continue
-        with db() as connection:
+        for row in candidates:
             connection.execute(
-                "UPDATE jobs SET drive_file_id = NULL, drive_delete_pending = 0, drive_delete_requested_at = 0, drive_upload_status = 'expired' WHERE id = ? AND drive_file_id = ?",
-                (job_id, file_id),
+                "UPDATE jobs SET cleanup_requested = 1 WHERE id = ? AND COALESCE(active_downloads, 0) = 0",
+                (row["id"],),
             )
-            record_job_event(connection, job_id, "drive_deleted", "File sementara di Google Drive dihapus.", "success")
-        # Existing webhook-aware cleanup still decides when job metadata and
-        # retained source.html/soundtrack.mp3 can be removed.
-        delete_downloaded_job(job_id)
+        claimed = connection.execute(
+            """SELECT id FROM jobs
+               WHERE status IN ('done','failed','cancelled')
+                 AND cleanup_requested = 1 AND COALESCE(active_downloads, 0) = 0"""
+        ).fetchall()
 
-
-def _drive_sync_once() -> None:
-    drive = GoogleDrive()
-    if not drive.configured() or not drive.connected():
-        return
-    _drive_schedule_local_jobs()
-    job = _drive_claim_upload()
-    if job:
+    for row in claimed:
+        job_id = str(row["id"])
         try:
-            output_path = Path(job["output_path"])
-            if not output_path.is_file():
-                raise GoogleDriveError("Local MP4 disappeared before Drive upload.")
-            file_id = drive.upload_file(output_path, str(job["id"]))
-            _drive_upload_succeeded(job, file_id, drive)
-        except Exception as exc:
-            _drive_upload_failed(job, exc)
-            logging.getLogger(__name__).warning("MotionForge Google Drive upload failed; local MP4 retained for retry (%s).", type(exc).__name__)
-    _drive_cleanup_expired(drive)
+            # Known per-job path only. Never unlink a path copied from a client or
+            # an arbitrary output_path value in the shared database.
+            job_output_file(job_id).unlink(missing_ok=True)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not remove an expired MP4 for job %s.", job_id[:8])
+            continue
+
+        remove_directory = False
+        with db() as connection:
+            current = connection.execute(
+                "SELECT active_downloads FROM jobs WHERE id = ? AND cleanup_requested = 1",
+                (job_id,),
+            ).fetchone()
+            if not current or int(current["active_downloads"] or 0) > 0:
+                continue
+            pending = connection.execute(
+                "SELECT COUNT(*) FROM webhook_outbox WHERE job_id = ? AND sent_at IS NULL AND attempts < ?",
+                (job_id, MAX_WEBHOOK_ATTEMPTS),
+            ).fetchone()[0]
+            if pending:
+                # Keep only webhook metadata/source assets until delivery finishes.
+                connection.execute(
+                    "UPDATE jobs SET output_path = NULL, cleanup_requested = 1 WHERE id = ?",
+                    (job_id,),
+                )
+            else:
+                connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
+                connection.execute("DELETE FROM job_events WHERE job_id = ?", (job_id,))
+                connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+                remove_directory = True
+        if remove_directory:
+            remove_job_files(job_id)
 
 
-async def drive_storage_loop() -> None:
-    while True:
-        try:
-            await asyncio.to_thread(_drive_sync_once)
-        except Exception as exc:
-            logging.getLogger(__name__).warning("MotionForge Drive maintenance cycle failed (%s).", type(exc).__name__)
-        await asyncio.sleep(5)
-
-
-def _release_drive_download(job_id: str, drive_file_id: str) -> None:
-    """Release one active stream; keep the MP4 available until its 24-hour expiry."""
-    with db() as connection:
-        connection.execute(
-            "UPDATE jobs SET drive_download_active = CASE WHEN drive_download_active > 0 THEN drive_download_active - 1 ELSE 0 END WHERE id = ? AND drive_file_id = ?",
-            (job_id, drive_file_id),
-        )
-
-
-def _complete_drive_download(job_id: str, drive_file_id: str) -> None:
-    """Record a completed transfer without deleting the temporary Drive file."""
-    with db() as connection:
-        row = connection.execute("SELECT drive_file_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if row and row["drive_file_id"] == drive_file_id:
-            record_job_event(connection, job_id, "drive_downloaded", "MP4 berhasil dikirim dan tetap tersedia sampai masa 24 jam berakhir.", "success")
-    _release_drive_download(job_id, drive_file_id)
 
 class RenderCancelled(Exception):
     """Raised when a user cancels a running render."""
@@ -882,6 +778,8 @@ def public_job(row: sqlite3.Row | dict) -> dict:
                 ),
             )
             position = next((index for index, item in enumerate(ordered, 1) if item["id"] == row["id"]), 0)
+    expires_at = row["expires_at"]
+    storage_expired = bool(expires_at is not None and float(expires_at) <= time.time())
     payload = {
         "id": row["id"],
         "status": row["status"],
@@ -897,23 +795,21 @@ def public_job(row: sqlite3.Row | dict) -> dict:
         "settings": json.loads(row["settings_json"]),
         "priority": int(row["priority"] or 0) if "priority" in row.keys() else 0,
         "is_preview": bool(row["is_preview"]) if "is_preview" in row.keys() else False,
-        "expires_at": row["expires_at"],
+        "expires_at": expires_at,
     }
     if row["status"] == "done":
-        output = Path(row["output_path"]) if row["output_path"] else None
-        local_ready = bool(output and output.is_file())
-        drive_ready = bool(row["drive_file_id"]) and not bool(row["drive_delete_pending"])
-        uploading = str(row["drive_upload_status"] or "local") == "uploading"
-        payload["storage_ready"] = bool(drive_ready or (local_ready and not uploading))
-        payload["downloaded"] = str(row["drive_upload_status"] or "") == "downloaded"
-        payload["storage_expired"] = str(row["drive_upload_status"] or "") == "expired"
-        payload["storage_backend"] = "google_drive" if drive_ready else ("uploading" if uploading else "local")
-        payload["file_size"] = (row["drive_output_size_bytes"] if drive_ready else (output.stat().st_size if local_ready else None))
-        if payload["storage_ready"]:
+        output = job_output_file(str(row["id"])) if row["output_path"] else None
+        local_ready = bool(output and output.is_file()) and not storage_expired
+        payload["storage_ready"] = local_ready
+        payload["storage_expired"] = storage_expired
+        payload["storage_backend"] = "home_server"
+        payload["file_size"] = output.stat().st_size if local_ready else None
+        if local_ready:
             payload["download_url"] = f"/api/jobs/{row['id']}/download"
     if row["status"] == "failed":
         payload["error"] = row["error"] or "Render gagal."
     return payload
+
 
 def render_claimed_job(job: dict) -> None:
     job_id = job["id"]
@@ -1030,11 +926,9 @@ async def worker_loop() -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    global _worker_task, _heartbeat_task, _webhook_task, _drive_task
+    global _worker_task, _heartbeat_task, _webhook_task
     init_db(recover_interrupted=RUN_WORKER)
     _webhook_task = asyncio.create_task(webhook_dispatcher_loop())
-    if not RUN_WORKER:
-        _drive_task = asyncio.create_task(drive_storage_loop())
     if RUN_WORKER:
         _worker_task = asyncio.create_task(worker_loop())
         _heartbeat_task = asyncio.create_task(worker_heartbeat_loop())
@@ -1042,74 +936,14 @@ async def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global _worker_task, _heartbeat_task, _webhook_task, _drive_task
-    for task in (_worker_task, _heartbeat_task, _webhook_task, _drive_task):
+    global _worker_task, _heartbeat_task, _webhook_task
+    for task in (_worker_task, _heartbeat_task, _webhook_task):
         if task:
             task.cancel()
             try:
                 await task
             except asyncio.CancelledError:
                 pass
-
-
-@app.post("/api/google-drive/connect")
-async def google_drive_connect(request: Request):
-    _drive_setup_key(request)
-    drive = GoogleDrive()
-    try:
-        if not drive.configured():
-            raise GoogleDriveError("Google Drive OAuth credentials are not configured.")
-        state = secrets.token_urlsafe(36)
-        authorization_url = drive.authorization_url(state)
-    except GoogleDriveError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    with db() as connection:
-        connection.execute("DELETE FROM google_drive_oauth_states WHERE created_at <= ?", (time.time() - 900,))
-        connection.execute("INSERT INTO google_drive_oauth_states (state, created_at) VALUES (?, ?)", (state, time.time()))
-    return {"authorization_url": authorization_url, "redirect_uri": drive.redirect_uri}
-
-
-@app.get("/api/google-drive/callback", response_class=HTMLResponse)
-async def google_drive_callback(code: str | None = None, state: str | None = None, error: str | None = None):
-    if error:
-        return HTMLResponse("<h2>MotionForge Google Drive connection was not completed.</h2><p>You can close this tab and try connecting again.</p>", status_code=400)
-    if not code or not state:
-        raise HTTPException(status_code=400, detail="OAuth callback is missing its code or state.")
-    with db() as connection:
-        saved = connection.execute("SELECT created_at FROM google_drive_oauth_states WHERE state = ?", (state,)).fetchone()
-        connection.execute("DELETE FROM google_drive_oauth_states WHERE state = ?", (state,))
-    if not saved or time.time() - float(saved["created_at"]) > 900:
-        raise HTTPException(status_code=400, detail="OAuth state is invalid or expired. Start the connection flow again.")
-    try:
-        drive = GoogleDrive()
-        drive.exchange_code(code)
-        drive.ensure_storage_folder()
-    except GoogleDriveError as exc:
-        logging.getLogger(__name__).warning("Google Drive OAuth callback failed (%s).", type(exc).__name__)
-        return HTMLResponse("<h2>MotionForge could not finish connecting Google Drive.</h2><p>Check the OAuth redirect URI and try again.</p>", status_code=502)
-    return HTMLResponse("<h2>Google Drive connected to MotionForge.</h2><p>Temporary render uploads are now enabled. You can close this tab.</p>")
-
-
-@app.get("/api/google-drive/status")
-async def google_drive_status(request: Request):
-    _drive_setup_key(request)
-    drive = GoogleDrive()
-    configured = drive.configured()
-    connected = await asyncio.to_thread(drive.connected) if configured else False
-    folder_ready = False
-    if connected:
-        try:
-            await asyncio.to_thread(drive.ensure_storage_folder)
-            folder_ready = True
-        except GoogleDriveError as exc:
-            logging.getLogger(__name__).warning("Google Drive folder check failed (%s).", type(exc).__name__)
-    with db() as connection:
-        counts = {
-            "pending_uploads": connection.execute("SELECT COUNT(*) FROM jobs WHERE drive_upload_status IN ('pending','retry','uploading') AND status = 'done'").fetchone()[0],
-            "stored_files": connection.execute("SELECT COUNT(*) FROM jobs WHERE drive_file_id IS NOT NULL").fetchone()[0],
-        }
-    return {"configured": configured, "connected": connected, "folder_ready": folder_ready, "folder_name": "Temporary Video Render", **counts}
-
 
 
 @app.get("/api/health")
@@ -1201,6 +1035,12 @@ async def create_job(
     remote_ip = request.client.host if request.client else "unknown"
     await verify_turnstile(turnstile_token, remote_ip)
     enforce_submission_rate(remote_ip)
+    try:
+        free_render_bytes = shutil.disk_usage(RENDER_ROOT).free
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Penyimpanan render home server tidak tersedia.") from exc
+    if free_render_bytes < MIN_FREE_RENDER_BYTES:
+        raise HTTPException(status_code=507, detail="Penyimpanan render hampir penuh. Coba lagi setelah file sementara kedaluwarsa.")
 
     if not html.strip():
         raise HTTPException(status_code=422, detail="Blok HTML masih kosong.")
@@ -1222,6 +1062,8 @@ async def create_job(
         timezone_name = "Asia/Jakarta"
 
     job_id = uuid.uuid4().hex
+    job_access_token = secrets.token_urlsafe(32)
+    access_token_hash = hashlib.sha256(job_access_token.encode("utf-8")).hexdigest()
     folder = job_dir(job_id)
     folder.mkdir(parents=True, exist_ok=False)
     html_path = folder / "source.html"
@@ -1294,12 +1136,12 @@ async def create_job(
             connection.execute(
                 """INSERT INTO jobs (
                     id,status,created_at,progress,message,settings_json,html_path,audio_path,client_ip,
-                    user_number,queue_number,client_timezone,priority,is_preview
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    user_number,queue_number,client_timezone,priority,is_preview,access_token_hash
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     job_id, "queued", now, 0, "Masuk antrean", parsed.model_dump_json(),
                     str(html_path), str(audio_path) if audio_path else None, remote_ip,
-                    user_number, queue_number, timezone_name, 0, 1 if preview_only else 0,
+                    user_number, queue_number, timezone_name, 0, 1 if preview_only else 0, access_token_hash,
                 ),
             )
             enqueue_webhook_event(connection, job_id, "queued", now)
@@ -1315,24 +1157,29 @@ async def create_job(
 
     with db() as connection:
         row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-    return JSONResponse(public_job(row), status_code=202)
+    created_payload = public_job(row)
+    # The raw owner token is returned once. Only its SHA-256 hash is stored server-side.
+    created_payload["access_token"] = job_access_token
+    return JSONResponse(created_payload, status_code=202)
 
 
 @app.get("/api/jobs/{job_id}")
-async def get_job(job_id: str):
+async def get_job(job_id: str, request: Request):
     with db() as connection:
         row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+    require_job_access(request, row)
     return public_job(row)
 
 
 @app.get("/api/jobs/{job_id}/logs")
-async def get_job_logs(job_id: str):
+async def get_job_logs(job_id: str, request: Request):
     with db() as connection:
-        exists = connection.execute("SELECT id FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        exists = connection.execute("SELECT id, access_token_hash FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not exists:
             raise HTTPException(status_code=404, detail="Riwayat job tidak ditemukan atau sudah dihapus.")
+        require_job_access(request, exists)
         rows = connection.execute(
             "SELECT id, created_at, level, event_type, detail FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 80",
             (job_id,),
@@ -1341,13 +1188,14 @@ async def get_job_logs(job_id: str):
 
 
 @app.post("/api/jobs/{job_id}/priority")
-async def update_job_priority(job_id: str, body: PriorityUpdate):
+async def update_job_priority(job_id: str, request: Request, body: PriorityUpdate):
     if body.priority not in {-1, 0, 1}:
         raise HTTPException(status_code=422, detail="Prioritas harus -1, 0, atau 1.")
     with db() as connection:
         row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+        require_job_access(request, row)
         if row["status"] != "queued":
             raise HTTPException(status_code=409, detail="Prioritas hanya bisa diubah saat job masih mengantre.")
         connection.execute("UPDATE jobs SET priority = ? WHERE id = ?", (body.priority, job_id))
@@ -1356,12 +1204,14 @@ async def update_job_priority(job_id: str, body: PriorityUpdate):
         updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return public_job(updated)
 
+
 @app.delete("/api/jobs/{job_id}")
-async def cancel_job(job_id: str):
+async def cancel_job(job_id: str, request: Request):
     with db() as connection:
         row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+        require_job_access(request, row)
         if row["status"] in {"done", "failed", "cancelled"}:
             return public_job(row)
         if row["status"] == "queued":
@@ -1385,178 +1235,96 @@ async def cancel_job(job_id: str):
     return public_job(updated)
 
 
-def delete_downloaded_job(job_id: str) -> None:
-    should_remove_files = False
+def release_job_download(job_id: str) -> None:
+    with db() as connection:
+        connection.execute(
+            "UPDATE jobs SET active_downloads = MAX(0, COALESCE(active_downloads, 0) - 1) WHERE id = ?",
+            (job_id,),
+        )
+
+
+@app.delete("/api/jobs/{job_id}/result")
+async def delete_job_result(job_id: str, request: Request):
+    """Delete only this job's render files; an atomic lease prevents download races."""
+    output_path: Path | None = None
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Hasil render tidak ditemukan atau sudah dihapus.")
+        require_job_access(request, row)
+        if row["status"] not in {"done", "failed", "cancelled"}:
+            raise HTTPException(status_code=409, detail="Render yang masih berjalan tidak bisa dihapus sebagai hasil.")
+        if int(row["active_downloads"] or 0) > 0:
+            raise HTTPException(status_code=409, detail="File sedang diunduh. Coba hapus lagi setelah download selesai.")
+
+        output_path = job_output_file(job_id)
+        # Mark first while holding the SQLite write lock. New download leases
+        # require cleanup_requested=0, so no transfer can start during deletion.
+        connection.execute(
+            "UPDATE jobs SET cleanup_requested = 1, output_path = NULL WHERE id = ?",
+            (job_id,),
+        )
+
+    if output_path:
+        try:
+            output_path.unlink(missing_ok=True)
+        except OSError as exc:
+            with db() as connection:
+                connection.execute(
+                    "UPDATE jobs SET cleanup_requested = 0, output_path = ? WHERE id = ?",
+                    (str(output_path), job_id),
+                )
+            raise HTTPException(status_code=500, detail="File hasil belum dapat dihapus. Coba lagi.") from exc
+
+    remove_directory = False
     with db() as connection:
         pending = connection.execute(
             "SELECT COUNT(*) FROM webhook_outbox WHERE job_id = ? AND sent_at IS NULL AND attempts < ?",
             (job_id, MAX_WEBHOOK_ATTEMPTS),
         ).fetchone()[0]
-        if pending:
-            connection.execute("UPDATE jobs SET cleanup_requested = 1 WHERE id = ?", (job_id,))
-        else:
+        if not pending:
             connection.execute("DELETE FROM webhook_outbox WHERE job_id = ?", (job_id,))
             connection.execute("DELETE FROM job_events WHERE job_id = ?", (job_id,))
             connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-            should_remove_files = True
-    if should_remove_files:
+            remove_directory = True
+    if remove_directory:
         remove_job_files(job_id)
-
-
-@app.delete("/api/jobs/{job_id}/result")
-async def delete_job_result(job_id: str):
-    """Delete exactly one render result and its own Drive file, never a shared folder."""
-    with db() as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if not row:
-            connection.commit()
-            return {"deleted": True, "already_deleted": True, "scope": "job"}
-        if row["status"] in {"queued", "rendering", "cancelling"}:
-            connection.rollback()
-            raise HTTPException(status_code=409, detail="Render yang masih berjalan tidak bisa dihapus sebagai hasil.")
-        if str(row["drive_upload_status"] or "") == "uploading":
-            connection.rollback()
-            raise HTTPException(status_code=409, detail="MP4 masih dipindahkan ke penyimpanan sementara. Coba lagi setelah proses selesai.")
-
-        drive_file_id = str(row["drive_file_id"]) if row["drive_file_id"] else None
-        active_downloads = int(row["drive_download_active"] or 0)
-        output_path = str(row["output_path"]) if row["output_path"] else None
-        if drive_file_id:
-            # Mark only this job's file for deletion; this blocks new downloads.
-            connection.execute(
-                "UPDATE jobs SET drive_delete_pending = 1, drive_delete_requested_at = ? WHERE id = ? AND drive_file_id = ?",
-                (time.time(), job_id, drive_file_id),
-            )
-        else:
-            # Stop the per-job uploader from claiming this local MP4 after this request.
-            connection.execute(
-                "UPDATE jobs SET drive_upload_status = 'deleted', output_path = NULL WHERE id = ? AND drive_file_id IS NULL",
-                (job_id,),
-            )
-        connection.commit()
-
-    if drive_file_id:
-        if active_downloads > 0:
-            return JSONResponse({"deleted": False, "pending": True, "scope": "job"}, status_code=202)
-        try:
-            drive = GoogleDrive()
-            await asyncio.to_thread(drive.delete_file, drive_file_id)
-        except GoogleDriveError:
-            # Leave the per-job delete flag set. The API maintenance loop retries this exact ID.
-            return JSONResponse({"deleted": False, "pending": True, "scope": "job"}, status_code=202)
-        with db() as connection:
-            connection.execute(
-                "UPDATE jobs SET drive_file_id = NULL, drive_delete_pending = 0, drive_delete_requested_at = 0, drive_upload_status = 'deleted', output_path = NULL WHERE id = ? AND drive_file_id = ?",
-                (job_id, drive_file_id),
-            )
-            record_job_event(connection, job_id, "drive_deleted_by_user", "Hasil render ini dihapus dari penyimpanan sementara.", "success")
-
-    if output_path:
-        try:
-            Path(output_path).unlink(missing_ok=True)
-        except OSError:
-            logging.getLogger(__name__).warning("Could not remove a local MP4 after a per-job delete request.")
-    delete_downloaded_job(job_id)
-    return {"deleted": True, "pending": False, "scope": "job"}
+    return {"deleted": True, "job_id": job_id}
 
 
 @app.get("/api/jobs/{job_id}/download")
-async def download_job(job_id: str):
+async def download_job(job_id: str, request: Request, background_tasks: BackgroundTasks):
     with db() as connection:
         row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-    if not row or row["status"] != "done":
-        raise HTTPException(status_code=409, detail="MP4 belum siap atau sudah tidak tersedia.")
-
-    drive_file_id = row["drive_file_id"]
-    if drive_file_id:
-        if row["drive_delete_pending"]:
-            raise HTTPException(status_code=409, detail="File sedang dihapus atau sudah tidak tersedia.")
+        if not row:
+            raise HTTPException(status_code=404, detail="Job tidak ditemukan atau sudah dihapus.")
+        require_job_access(request, row)
+        if row["status"] != "done":
+            raise HTTPException(status_code=409, detail="MP4 belum siap diunduh.")
         if row["expires_at"] is not None and float(row["expires_at"]) <= time.time():
-            raise HTTPException(status_code=410, detail="Masa penyimpanan MP4 di Google Drive sudah berakhir.")
-        drive = GoogleDrive()
-        try:
-            token = await asyncio.to_thread(drive.access_token)
-        except GoogleDriveError as exc:
-            raise HTTPException(status_code=503, detail="Google Drive sementara tidak dapat diakses. Coba lagi setelah koneksi Drive dipulihkan.") from exc
-
-        # Claim the transfer before opening the remote stream so expiry cleanup
-        # cannot delete the file while Google is preparing the response.
-        with db() as connection:
-            claimed = connection.execute(
-                "UPDATE jobs SET drive_download_active = drive_download_active + 1 WHERE id = ? AND drive_file_id = ? AND drive_delete_pending = 0 AND (expires_at IS NULL OR expires_at > ?)",
-                (job_id, drive_file_id, time.time()),
-            )
-        if claimed.rowcount != 1:
-            raise HTTPException(status_code=409, detail="File sedang dihapus atau sudah kedaluwarsa.")
-
-        client = httpx.AsyncClient(timeout=httpx.Timeout(connect=20.0, read=300.0, write=60.0, pool=20.0))
-        request = client.build_request(
-            "GET",
-            f"https://www.googleapis.com/drive/v3/files/{drive_file_id}",
-            params={"alt": "media"},
-            headers={"Authorization": f"Bearer {token}"},
+            raise HTTPException(status_code=410, detail="Masa penyimpanan 24 jam sudah berakhir.")
+        output_path = job_output_file(job_id) if row["output_path"] else None
+        if not output_path or not output_path.is_file():
+            raise HTTPException(status_code=404, detail="File MP4 sudah tidak tersedia di home server.")
+        locked = connection.execute(
+            "UPDATE jobs SET active_downloads = COALESCE(active_downloads, 0) + 1 "
+            "WHERE id = ? AND status = 'done' AND (expires_at IS NULL OR expires_at > ?) "
+            "AND cleanup_requested = 0",
+            (job_id, time.time()),
         )
-        response = None
-        try:
-            response = await client.send(request, stream=True)
-            if response.status_code == 401:
-                await response.aclose()
-                token = await asyncio.to_thread(drive.access_token, True)
-                request = client.build_request(
-                    "GET",
-                    f"https://www.googleapis.com/drive/v3/files/{drive_file_id}",
-                    params={"alt": "media"},
-                    headers={"Authorization": f"Bearer {token}"},
-                )
-                response = await client.send(request, stream=True)
-            if response.status_code != 200:
-                status_code = response.status_code
-                await response.aread()
-                raise HTTPException(status_code=502, detail=f"Google Drive gagal mengirim MP4 (HTTP {status_code}).")
-        except HTTPException:
-            if response is not None:
-                await response.aclose()
-            await client.aclose()
-            await asyncio.to_thread(_release_drive_download, job_id, str(drive_file_id))
-            raise
-        except Exception as exc:
-            if response is not None:
-                await response.aclose()
-            await client.aclose()
-            await asyncio.to_thread(_release_drive_download, job_id, str(drive_file_id))
-            raise HTTPException(status_code=502, detail="Tidak dapat membuka stream MP4 dari Google Drive.") from exc
+        if locked.rowcount != 1:
+            raise HTTPException(status_code=410, detail="File sudah kedaluwarsa atau sedang dihapus.")
 
-        async def drive_body():
-            complete = False
-            try:
-                async for chunk in response.aiter_bytes(1024 * 1024):
-                    yield chunk
-                complete = True
-            finally:
-                await response.aclose()
-                await client.aclose()
-                if complete:
-                    await asyncio.to_thread(_complete_drive_download, job_id, str(drive_file_id))
-                else:
-                    await asyncio.to_thread(_release_drive_download, job_id, str(drive_file_id))
-
-        headers = {"Content-Disposition": f'attachment; filename="MotionForge-{job_id[:8]}.mp4"'}
-        if row["drive_output_size_bytes"]:
-            headers["Content-Length"] = str(int(row["drive_output_size_bytes"]))
-        return StreamingResponse(drive_body(), media_type="video/mp4", headers=headers)
-
-    output_path = Path(row["output_path"]) if row["output_path"] else None
-    if not output_path or not output_path.is_file():
-        if str(row["drive_upload_status"] or "") == "uploading":
-            raise HTTPException(status_code=425, detail="MP4 sedang diunggah ke Google Drive. Coba download lagi sebentar.")
-        raise HTTPException(status_code=404, detail="File MP4 sudah tidak tersedia.")
-    if str(row["drive_upload_status"] or "") == "uploading":
-        raise HTTPException(status_code=425, detail="MP4 sedang dipindahkan ke Google Drive. Coba download lagi sebentar.")
-    # Do not remove the local fallback after a download: keep it available until
-    # a verified Drive upload succeeds and the API deletes the local MP4.
+    # If the output vanished between validation and lease acquisition, release the lease.
+    if not output_path.is_file():
+        release_job_download(job_id)
+        raise HTTPException(status_code=404, detail="File MP4 sudah tidak tersedia di home server.")
+    background_tasks.add_task(release_job_download, job_id)
     return FileResponse(
         output_path,
         media_type="video/mp4",
         filename=f"MotionForge-{job_id[:8]}.mp4",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+        background=background_tasks,
     )

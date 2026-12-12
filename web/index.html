@@ -7,12 +7,12 @@
   <meta name="description" content="MotionForge — turn HTML into MP4, with soundtrack, motion controls and queued rendering.">
   <title>MotionForge — HTML to MP4</title>
   <link rel="icon" href="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Logo%20Main.jpg">
-  <link rel="stylesheet" href="./styles.css?v=20261212-per-job-delete">
-  <link rel="stylesheet" href="./panel-layout.css?v=20261212-per-job-delete">
+  <link rel="stylesheet" href="./styles.css?v=20261212-local">
+  <link rel="stylesheet" href="./panel-layout.css?v=20261212-local-layout">
   <script src="./config.js"></script>
-  <script defer src="./app.js?v=20261212-per-job-delete"></script>
+  <script defer src="./app.js?v=20261212-local"></script>
   <script defer src="./public-release.js"></script>
-  <script defer src="./studio.js?v=20261212-per-job-delete"></script>
+  <script defer src="./studio.js?v=20261212-local"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -206,6 +206,14 @@
             <p>Monitor worker health, manage queued jobs and review recent render activity.</p>
           </div>
         </div>
+        <div class="storage-policy-strip" role="note" aria-label="Temporary render storage policy">
+          <span class="storage-policy-icon" aria-hidden="true">⌂</span>
+          <div class="storage-policy-copy">
+            <strong data-i18n="localStorageTitle">Temporary storage on the home server</strong>
+            <span data-i18n="localStorageCopy">Your MP4 stays on the render server, can be downloaded repeatedly, and is automatically deleted after 24 hours.</span>
+          </div>
+          <span class="storage-policy-tag">24 HOURS</span>
+        </div>
         <div class="studio-dashboard-grid">
           <section class="panel monitor-panel" id="monitorPanel">
             <div class="queue-header">
@@ -235,10 +243,9 @@
           </section>
 
           <section class="panel history-panel">
-            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">06</span><div><h2>Render history &amp; error logs</h2><p>Recent jobs saved in this browser</p></div></div><button id="clearMyResultsBtn" class="text-button" type="button">Hapus hasil saya</button></div>
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">06</span><div><h2>Render history &amp; error logs</h2><p>Recent jobs saved in this browser</p></div></div><button id="clearHistoryBtn" class="text-button" type="button">Clear browser history</button></div>
             <div class="history-body" id="historyBody"><div class="queue-empty">No render history yet.</div></div>
           </section>
-
         </div>
           <section class="notice-card"><span class="notice-icon">i</span><p data-i18n="securityNotice">External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.</p></section>
       </section>

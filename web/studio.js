@@ -99,12 +99,8 @@
         : '';
       const logs = '<details class="history-log-details" data-history-logs="' + escapeHtml(item.id) + '"><summary>View event log</summary><div class="history-log-content">' +
         (cachedLogHtml || 'Open to load event log.') + '</div></details>';
-      const canDelete = ['done', 'failed', 'cancelled'].includes(item.status);
-      const deleteButton = canDelete
-        ? '<button type="button" class="history-delete-result" data-delete-history-result="' + escapeHtml(item.id) + '">Hapus</button>'
-        : '';
       return '<article class="history-item">' +
-        '<div class="history-item-head"><strong>' + escapeHtml(title) + '</strong><span class="history-item-actions"><span class="history-status status-' + state + '">' + state + '</span>' + deleteButton + '</span></div>' +
+        '<div class="history-item-head"><strong>' + escapeHtml(title) + '</strong><span class="history-status status-' + state + '">' + state + '</span></div>' +
         '<div class="history-item-meta">' + escapeHtml(spec || 'Render settings unavailable') + '</div>' +
         '<div class="history-item-meta">Submitted: ' + escapeHtml(displayDate(item.created_at)) +
         (item.finished_at ? ' · Finished: ' + escapeHtml(displayDate(item.finished_at)) : '') + '</div>' +
@@ -135,7 +131,7 @@
         logsLoaded.add(id);
         output.textContent = 'Loading log…';
         try {
-          const result = await motionForge.apiRequest('/api/jobs/' + encodeURIComponent(id) + '/logs');
+          const result = await motionForge.jobRequest(id, '/api/jobs/' + encodeURIComponent(id) + '/logs');
           const logs = Array.isArray(result.logs) ? result.logs : [];
           const target = historyItems.find((item) => item.id === id);
           if (target) {
@@ -152,37 +148,6 @@
         }
       });
     });
-
-    host.querySelectorAll('[data-delete-history-result]').forEach((button) => {
-      button.addEventListener('click', () => deleteHistoryResult(button.dataset.deleteHistoryResult, button));
-    });
-  }
-
-  function removeHistoryResults(jobIds) {
-    const ids = new Set(jobIds.map(String));
-    ids.forEach((id) => hiddenHistoryIds.add(id));
-    persistHiddenHistory();
-    historyItems = historyItems.filter((item) => !ids.has(String(item.id)));
-    ids.forEach((id) => logsLoaded.delete(id));
-    persistHistory();
-    renderHistory();
-  }
-
-  async function deleteHistoryResult(jobId, button = null) {
-    if (!jobId || (button && button.disabled)) return;
-    if (!window.confirm('Hapus hasil render ini saja? File render user lain tidak akan disentuh.')) return;
-    if (button) button.disabled = true;
-    try {
-      const result = await motionForge.apiRequest('/api/jobs/' + encodeURIComponent(jobId) + '/result', { method: 'DELETE' });
-      removeHistoryResults([jobId]);
-      motionForge.forgetJobs([jobId]);
-      motionForge.showToast(result?.pending
-        ? 'Penghapusan render ini dijadwalkan.'
-        : 'Hasil render ini berhasil dihapus.');
-    } catch (error) {
-      motionForge.showToast(error.message || 'Gagal menghapus hasil render.', true);
-      if (button) button.disabled = false;
-    }
   }
 
   function saveJobSnapshot(job) {
@@ -210,7 +175,7 @@
     if (['done', 'failed', 'cancelled'].includes(updated.status) &&
         !Array.isArray(updated.logs) && !logsLoaded.has(job.id)) {
       logsLoaded.add(job.id);
-      motionForge.apiRequest('/api/jobs/' + encodeURIComponent(job.id) + '/logs')
+      motionForge.jobRequest(job.id, '/api/jobs/' + encodeURIComponent(job.id) + '/logs')
         .then((result) => {
           const target = historyItems.find((item) => item.id === job.id);
           if (!target) return;
@@ -229,53 +194,11 @@
     renderHistory();
   });
 
-  $('#clearMyResultsBtn')?.addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    const ids = [...new Set(historyItems
-      .filter((item) => ['done', 'failed', 'cancelled'].includes(item.status))
-      .map((item) => String(item.id)))];
-    if (!ids.length) {
-      motionForge.showToast('Belum ada hasil render selesai di riwayat browser ini.');
-      return;
-    }
-    if (!window.confirm('Hapus semua hasil render selesai yang tercatat di browser ini? Setiap file dihapus berdasarkan ID render masing-masing. Render user lain tidak disentuh dan render aktif tidak dibatalkan.')) return;
-    button.disabled = true;
-    const outcomes = new Array(ids.length);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, ids.length) }, async () => {
-      while (cursor < ids.length) {
-        const index = cursor++;
-        try {
-          await motionForge.apiRequest('/api/jobs/' + encodeURIComponent(ids[index]) + '/result', { method: 'DELETE' });
-          outcomes[index] = true;
-        } catch (_) {
-          outcomes[index] = false;
-        }
-      }
-    });
-    await Promise.all(workers);
-    const removed = ids.filter((id, index) => outcomes[index]);
-    const failed = ids.length - removed.length;
-    removeHistoryResults(removed);
-    motionForge.forgetJobs(removed);
-    motionForge.showToast(removed.length + ' hasil render milik riwayat browser ini dihapus' +
-      (failed ? '; ' + failed + ' gagal dihapus. Coba lagi.' : '. User lain tidak terpengaruh.') +
-      ' File yang sedang diunduh akan dihapus setelah transfer selesai.');
-    button.disabled = false;
-  });
-
-  window.addEventListener('motionforge:job-deleted', (event) => {
-    const id = String(event.detail?.jobId || '');
-    if (id) removeHistoryResults([id]);
-  });
-
-  window.addEventListener('motionforge:queue-cleared', (event) => {
-    const ids = new Set((event.detail?.jobIds || []).map(String));
-    if (!ids.size) return;
-    const finishedAt = Date.now() / 1000;
-    historyItems = historyItems.map((item) => ids.has(item.id) && item.status === 'queued'
-      ? { ...item, status: 'cancelled', finished_at: finishedAt, error: '' }
-      : item);
+  $('#clearHistoryBtn')?.addEventListener('click', () => {
+    historyItems.forEach((item) => hiddenHistoryIds.add(item.id));
+    persistHiddenHistory();
+    historyItems = [];
+    logsLoaded.clear();
     persistHistory();
     renderHistory();
   });

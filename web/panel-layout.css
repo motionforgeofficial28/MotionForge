@@ -249,40 +249,122 @@
   }
 }
 
-/* Per-render deletion controls are scoped to the matching job card/history row. */
-.delete-result-button {
-  width: 25px;
-  height: 25px;
-  margin-left: 5px;
-  border: 1px solid rgba(255,124,131,.25);
+
+/* Clear local-server retention policy and per-job result controls. */
+.storage-policy-strip {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 16px;
+  border: 1px solid rgba(139, 169, 255, .18);
+  border-radius: 10px;
+  background: linear-gradient(105deg, rgba(35, 51, 75, .48), rgba(17, 24, 35, .82));
+}
+
+.storage-policy-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(139, 169, 255, .22);
+  border-radius: 8px;
+  color: #b7c9ff;
+  background: rgba(139, 169, 255, .08);
+  font-size: 18px;
+}
+
+.storage-policy-copy {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.storage-policy-copy strong {
+  color: #e1eaf6;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.storage-policy-copy span {
+  color: #899bb2;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.storage-policy-tag {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border: 1px solid rgba(169, 239, 103, .2);
   border-radius: 6px;
-  background: rgba(255,124,131,.06);
-  color: #ff9da2;
-  font-size: 13px;
+  color: #c7eba8;
+  background: rgba(169, 239, 103, .06);
+  font: 700 8px var(--mono);
+  letter-spacing: .6px;
+}
+
+.job-result-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.job-result-actions .download-button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.job-delete-button {
+  flex: 0 0 auto;
+  min-height: 29px;
+  padding: 0 10px;
+  border: 1px solid #39485c;
+  border-radius: 5px;
+  color: #acbacb;
+  background: #182332;
+  font: 600 9px var(--font);
   cursor: pointer;
 }
-.delete-result-button:hover:not(:disabled),
-.history-delete-result:hover:not(:disabled) {
-  border-color: rgba(255,124,131,.62);
-  background: rgba(255,124,131,.13);
+
+.job-delete-button:hover:not(:disabled) {
+  color: #ffd5d7;
+  border-color: #80535b;
+  background: rgba(255, 124, 131, .07);
 }
-.delete-result-button:disabled,
-.history-delete-result:disabled {
-  opacity: .5;
+
+.job-delete-button:disabled,
+.job-result-actions .download-button:disabled {
+  opacity: .55;
   cursor: wait;
 }
-.history-item-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.history-delete-result {
-  min-height: 24px;
-  border: 1px solid rgba(255,124,131,.25);
-  border-radius: 5px;
-  padding: 0 8px;
-  background: rgba(255,124,131,.06);
-  color: #ff9da2;
-  font: 600 8px var(--font);
-  cursor: pointer;
+
+@media (max-width: 600px) {
+  .storage-policy-strip {
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px;
+  }
+  .storage-policy-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .storage-policy-copy span {
+    font-size: 8px;
+  }
+  .storage-policy-tag {
+    font-size: 7px;
+    padding: 5px 6px;
+  }
+  .job-result-actions {
+    flex-direction: column;
+  }
+  .job-result-actions .download-button,
+  .job-delete-button {
+    width: 100%;
+  }
 }
