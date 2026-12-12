@@ -246,6 +246,13 @@
   }
 
   function wrappedPreviewDocument(source) {
+    // MOTIONFORGE_PREVIEW_CSP_V1: the submitted document stays inside the sandboxed preview.
+    const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'\">";
+    const headTag = /<head\b[^>]*>/i;
+    const htmlTag = /<html\b[^>]*>/i;
+    if (headTag.test(source)) source = source.replace(headTag, (match) => match + cspMeta);
+    else if (htmlTag.test(source)) source = source.replace(htmlTag, (match) => match + '<head>' + cspMeta + '</head>');
+    else source = cspMeta + source;
     const controller = `<script>
       (() => {
         const setMotion = (action) => {
@@ -259,6 +266,11 @@
           if (event.data.action === 'pause') setMotion('pause');
         });
         addEventListener('load', () => setMotion('pause'));
+        // Links remain inert in the preview. Forms and frames are blocked by CSP and iframe sandbox.
+        document.addEventListener('click', (event) => {
+          const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+          if (link) event.preventDefault();
+        }, true);
         setTimeout(() => setMotion('pause'), 0);
       })();
     <\/script>`;

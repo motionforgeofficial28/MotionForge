@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import select
 import subprocess
 import tempfile
@@ -72,6 +73,39 @@ def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
     return ",".join(filters)
 
 
+# MOTIONFORGE_RENDER_CSP_V1
+_RENDER_CSP_CONTENT = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; "
+    "img-src data: blob:; "
+    "font-src data: blob:; "
+    "media-src data: blob:; "
+    "connect-src 'none'; "
+    "frame-src 'none'; "
+    "child-src 'none'; "
+    "object-src 'none'; "
+    "worker-src 'none'; "
+    "manifest-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'none'"
+)
+
+
+def _inject_render_csp(source_html: str) -> str:
+    """Apply a restrictive policy before any submitted markup or script runs."""
+    meta = f'<meta http-equiv="Content-Security-Policy" content="{_RENDER_CSP_CONTENT}">'
+    head = re.search(r"<head\b[^>]*>", source_html, flags=re.IGNORECASE)
+    if head:
+        return source_html[:head.end()] + meta + source_html[head.end():]
+    html = re.search(r"<html\b[^>]*>", source_html, flags=re.IGNORECASE)
+    if html:
+        return source_html[:html.end()] + f"<head>{meta}</head>" + source_html[html.end():]
+    doctype = re.match(r"\s*<!doctype\s+html[^>]*>", source_html, flags=re.IGNORECASE)
+    if doctype:
+        return source_html[:doctype.end()] + meta + source_html[doctype.end():]
+    return meta + source_html
+
 def render_video(
     *,
     html_path: Path,
@@ -124,17 +158,24 @@ def render_video(
 
             def block_network(route):
                 url = route.request.url.lower()
-                if url.startswith(("http://", "https://", "ws://", "wss://", "file://")):
-                    route.abort("blockedbyclient")
-                else:
+                scheme = url.split(":", 1)[0] if ":" in url else ""
+                if scheme in {"data", "blob", "about"}:
                     route.continue_()
+                else:
+                    route.abort("blockedbyclient")
 
             context.route("**/*", block_network)
             page = context.new_page()
             page.set_default_timeout(10000)
             page.set_default_navigation_timeout(25000)
             page.on("dialog", lambda dialog: dialog.dismiss())
-            source_html = html_path.read_text(encoding="utf-8")
+            page.on("popup", lambda popup: popup.close())
+            page.on("download", lambda download: download.cancel())
+            page.add_init_script("""(() => {
+                try { Object.defineProperty(window, 'open', { value: () => null, configurable: false }); } catch (_) {}
+                try { Object.defineProperty(navigator, 'sendBeacon', { value: () => false, configurable: false }); } catch (_) {}
+            })();""")
+            source_html = _inject_render_csp(html_path.read_text(encoding="utf-8"))
             try:
                 page.set_content(source_html, wait_until="domcontentloaded", timeout=25000)
             except PlaywrightTimeoutError:
