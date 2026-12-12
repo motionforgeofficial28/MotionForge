@@ -250,7 +250,7 @@
 }
 
 
-/* Clear local-server retention policy and per-job result controls. */
+/* Temporary retention policy and per-job result controls. */
 .storage-policy-strip {
   display: flex;
   align-items: center;

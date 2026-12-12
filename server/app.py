@@ -704,7 +704,7 @@ async def verify_turnstile(token: str | None, remote_ip: str | None) -> None:
     if not REQUIRE_TURNSTILE:
         return
     if not TURNSTILE_SECRET_KEY:
-        raise HTTPException(status_code=503, detail="Turnstile belum dikonfigurasi di server.")
+        raise HTTPException(status_code=503, detail="Verifikasi anti-bot belum dikonfigurasi.")
     if not token:
         raise HTTPException(status_code=403, detail="Verifikasi anti-bot diperlukan sebelum render.")
     try:
@@ -802,7 +802,7 @@ def public_job(row: sqlite3.Row | dict) -> dict:
         local_ready = bool(output and output.is_file()) and not storage_expired
         payload["storage_ready"] = local_ready
         payload["storage_expired"] = storage_expired
-        payload["storage_backend"] = "home_server"
+        payload["storage_backend"] = "local"
         payload["file_size"] = output.stat().st_size if local_ready else None
         if local_ready:
             payload["download_url"] = f"/api/jobs/{row['id']}/download"
@@ -1038,7 +1038,7 @@ async def create_job(
     try:
         free_render_bytes = shutil.disk_usage(RENDER_ROOT).free
     except OSError as exc:
-        raise HTTPException(status_code=503, detail="Penyimpanan render home server tidak tersedia.") from exc
+        raise HTTPException(status_code=503, detail="Penyimpanan sementara tidak tersedia.") from exc
     if free_render_bytes < MIN_FREE_RENDER_BYTES:
         raise HTTPException(status_code=507, detail="Penyimpanan render hampir penuh. Coba lagi setelah file sementara kedaluwarsa.")
 
@@ -1306,7 +1306,7 @@ async def download_job(job_id: str, request: Request, background_tasks: Backgrou
             raise HTTPException(status_code=410, detail="Masa penyimpanan 24 jam sudah berakhir.")
         output_path = job_output_file(job_id) if row["output_path"] else None
         if not output_path or not output_path.is_file():
-            raise HTTPException(status_code=404, detail="File MP4 sudah tidak tersedia di home server.")
+            raise HTTPException(status_code=404, detail="File MP4 ini sudah tidak tersedia.")
         locked = connection.execute(
             "UPDATE jobs SET active_downloads = COALESCE(active_downloads, 0) + 1 "
             "WHERE id = ? AND status = 'done' AND (expires_at IS NULL OR expires_at > ?) "
@@ -1319,7 +1319,7 @@ async def download_job(job_id: str, request: Request, background_tasks: Backgrou
     # If the output vanished between validation and lease acquisition, release the lease.
     if not output_path.is_file():
         release_job_download(job_id)
-        raise HTTPException(status_code=404, detail="File MP4 sudah tidak tersedia di home server.")
+        raise HTTPException(status_code=404, detail="File MP4 ini sudah tidak tersedia.")
     background_tasks.add_task(release_job_download, job_id)
     return FileResponse(
         output_path,

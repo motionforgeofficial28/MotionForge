@@ -62,10 +62,10 @@
       uploadHint: 'MP3 only · maximum 30 MB', browse: 'Browse', volume: 'Volume', audioFadeIn: 'Audio fade in', audioFadeOut: 'Audio fade out',
       videoFade: 'Video fade', fadeAnimation: 'ANIMATION', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimated time adapts to your output settings.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed in queue order.',
-      queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Home-server files are removed after 24 hours', localStorageTitle: 'Temporary storage on the home server', localStorageCopy: 'Your MP4 stays on the render server, can be downloaded repeatedly, and is automatically deleted after 24 hours.',
+      queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Temporary files are automatically deleted after 24 hours', localStorageTitle: 'Temporary file storage', localStorageCopy: 'Your MP4 is available for repeated downloads for 24 hours, then automatically deleted.',
       securityNotice: 'External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.',
       footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
-      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingLocal: 'Preparing the MP4 on the render server…', expiredLocal: 'The 24-hour temporary storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded · still available for 24 hours', deleteResult: 'Delete result', deleteConfirm: 'Delete this render result from the server? This cannot be undone.', expiresIn: 'Available for', storageUnavailable: 'The MP4 is no longer available on the render server.',
+      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingLocal: 'Preparing your MP4…', expiredLocal: 'The 24-hour temporary storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded · still available for 24 hours', deleteResult: 'Delete result', deleteConfirm: 'Delete this render result? This cannot be undone.', expiresIn: 'Available for', storageUnavailable: 'This MP4 is no longer available.',
       queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
       emptyCode: 'Add your HTML code first.', badApi: 'Rendering is currently unavailable. Please try again later.',
       uploadFirst: 'Upload an MP3 soundtrack first.', fileTooLarge: 'The MP3 exceeds the 30 MB upload limit.',
@@ -99,10 +99,10 @@
       uploadHint: 'Hanya MP3 · maksimum 30 MB', browse: 'Pilih file', volume: 'Volume', audioFadeIn: 'Fade in audio', audioFadeOut: 'Fade out audio',
       videoFade: 'Fade video', fadeAnimation: 'ANIMASI', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimasi waktu disesuaikan dengan pengaturan video.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses sesuai urutan antrean.',
-      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File di home server dihapus setelah 24 jam', localStorageTitle: 'Penyimpanan sementara di server', localStorageCopy: 'MP4 tetap tersimpan di server, bisa diunduh berulang kali, dan otomatis dihapus setelah 24 jam.',
+      queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File sementara dihapus otomatis setelah 24 jam', localStorageTitle: 'Penyimpanan file sementara', localStorageCopy: 'MP4 bisa diunduh berulang kali selama 24 jam, lalu dihapus otomatis.',
       securityNotice: 'Permintaan jaringan eksternal dari HTML yang dikirim diblokir selama proses render. Sematkan aset langsung di HTML.',
       footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
-      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingLocal: 'Menyiapkan MP4 di home server…', expiredLocal: 'Masa penyimpanan sementara 24 jam sudah berakhir.', failed: 'Render gagal', downloaded: 'Sudah diunduh · tetap tersedia selama 24 jam', deleteResult: 'Hapus hasil', deleteConfirm: 'Hapus hasil render ini dari server? Tindakan ini tidak bisa dibatalkan.', expiresIn: 'Tersedia selama', storageUnavailable: 'File MP4 sudah tidak tersedia di home server.',
+      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingLocal: 'Menyiapkan MP4…', expiredLocal: 'Masa penyimpanan sementara 24 jam sudah berakhir.', failed: 'Render gagal', downloaded: 'Sudah diunduh · tetap tersedia selama 24 jam', deleteResult: 'Hapus hasil', deleteConfirm: 'Hapus hasil render ini? Tindakan ini tidak bisa dibatalkan.', expiresIn: 'Tersedia selama', storageUnavailable: 'File MP4 ini sudah tidak tersedia.',
       queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
       emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       uploadFirst: 'Upload soundtrack MP3 terlebih dahulu.', fileTooLarge: 'File MP3 melebihi batas upload 30 MB.',
@@ -843,7 +843,7 @@
       persistTrackedJobs();
       cachedJobs = cachedJobs.filter((job) => job.id !== jobId);
       renderQueueCards(cachedJobs);
-      showToast(language === 'id' ? 'Hasil render ini sudah dihapus dari home server.' : 'This render result was deleted from the home server.');
+      showToast(language === 'id' ? 'Hasil render berhasil dihapus.' : 'Render result deleted.');
       await pollTrackedJobs();
     } catch (error) {
       showToast(error.message || t('storageUnavailable'), true);
