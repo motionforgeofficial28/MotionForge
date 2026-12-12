@@ -7,12 +7,12 @@
   <meta name="description" content="MotionForge — turn HTML into MP4, with soundtrack, motion controls and queued rendering.">
   <title>MotionForge — HTML to MP4</title>
   <link rel="icon" href="https://raw.githubusercontent.com/motionforgeofficial28/MotionForge/refs/heads/main/Logo/Logo%20Main.jpg">
-  <link rel="stylesheet" href="./styles.css?v=20261211-drive-retention">
-  <link rel="stylesheet" href="./panel-layout.css?v=20261211-drive-retention">
+  <link rel="stylesheet" href="./styles.css?v=20261212-per-job-delete">
+  <link rel="stylesheet" href="./panel-layout.css?v=20261212-per-job-delete">
   <script src="./config.js"></script>
-  <script defer src="./app.js?v=20261211-drive-retention"></script>
+  <script defer src="./app.js?v=20261212-per-job-delete"></script>
   <script defer src="./public-release.js"></script>
-  <script defer src="./studio.js?v=20261211-drive-retention"></script>
+  <script defer src="./studio.js?v=20261212-per-job-delete"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -229,37 +229,16 @@
           </section>
 
           <section class="panel queue-panel">
-            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">05</span><div><h2 data-i18n="renderQueue">Advanced render queue</h2><p data-i18n="queueSubtitle">Prioritise, lower priority or cancel queued jobs.</p></div></div><div class="queue-header-actions"><span class="queue-count" id="queueCount">0</span><button id="clearQueueBtn" class="queue-clear-button" type="button">Clear waiting</button></div></div>
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">05</span><div><h2 data-i18n="renderQueue">Advanced render queue</h2><p data-i18n="queueSubtitle">Prioritise, lower priority or cancel queued jobs.</p></div></div><span class="queue-count" id="queueCount">0</span></div>
             <div class="queue-body" id="queueBody"><div class="queue-empty"><span class="queue-empty-icon">≋</span><span data-i18n="queueEmpty">No active render jobs.</span></div></div>
             <div class="queue-footer"><span class="queue-worker"><i class="status-dot working-dot"></i><span data-i18n="singleWorker">Sequential rendering</span></span><span data-i18n="autoCleanup">Files expire after 24 hours</span></div>
           </section>
 
           <section class="panel history-panel">
-            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">06</span><div><h2>Render history &amp; error logs</h2><p>Recent jobs saved in this browser</p></div></div><button id="clearHistoryBtn" class="text-button" type="button">Clear history</button></div>
+            <div class="queue-header"><div class="panel-title-group"><span class="panel-index">06</span><div><h2>Render history &amp; error logs</h2><p>Recent jobs saved in this browser</p></div></div><button id="clearMyResultsBtn" class="text-button" type="button">Hapus hasil saya</button></div>
             <div class="history-body" id="historyBody"><div class="queue-empty">No render history yet.</div></div>
           </section>
-          <section class="panel drive-storage-panel" id="driveStoragePanel">
-            <div class="queue-header">
-              <div class="panel-title-group"><span class="panel-index">07</span><div><h2>Google Drive temporary storage</h2><p>Private render files · automatic cleanup after 24 hours</p></div></div>
-              <span class="drive-storage-state" id="driveStorageState">Belum diperiksa</span>
-            </div>
-            <div class="drive-storage-content">
-              <div class="drive-storage-facts">
-                <div><span>Folder</span><strong>Temporary Video Render</strong></div>
-                <div><span>Masa simpan</span><strong>24 jam sejak upload berhasil</strong></div>
-                <div><span>Download</span><strong>Bisa berkali-kali sampai kedaluwarsa</strong></div>
-              </div>
-              <div class="drive-admin-controls">
-                <label for="driveSetupKey">Admin setup key <small>Nilai GOOGLE_DRIVE_SETUP_KEY dari file .env API</small></label>
-                <input id="driveSetupKey" type="password" autocomplete="off" spellcheck="false" placeholder="Masukkan setup key admin">
-                <div class="drive-admin-actions">
-                  <button id="driveCheckBtn" type="button" class="drive-secondary-button">Check status</button>
-                  <button id="driveConnectBtn" type="button" class="drive-primary-button">Connect Google Drive</button>
-                </div>
-                <p id="driveStorageMessage" role="status">Masukkan setup key untuk memeriksa koneksi atau menghubungkan Google Drive. Key hanya dipakai selama halaman ini terbuka.</p>
-              </div>
-            </div>
-          </section>
+
         </div>
           <section class="notice-card"><span class="notice-icon">i</span><p data-i18n="securityNotice">External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.</p></section>
       </section>

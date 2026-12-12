@@ -195,6 +195,7 @@ def init_db(recover_interrupted: bool = False) -> None:
             "drive_upload_error": "ALTER TABLE jobs ADD COLUMN drive_upload_error TEXT",
             "drive_output_size_bytes": "ALTER TABLE jobs ADD COLUMN drive_output_size_bytes INTEGER",
             "drive_delete_pending": "ALTER TABLE jobs ADD COLUMN drive_delete_pending INTEGER NOT NULL DEFAULT 0",
+            "drive_delete_requested_at": "ALTER TABLE jobs ADD COLUMN drive_delete_requested_at REAL NOT NULL DEFAULT 0",
             "drive_download_active": "ALTER TABLE jobs ADD COLUMN drive_download_active INTEGER NOT NULL DEFAULT 0",
         }
         for column, statement in migrations.items():
@@ -260,9 +261,11 @@ def init_db(recover_interrupted: bool = False) -> None:
             connection.execute(
                 "UPDATE jobs SET expires_at = NULL WHERE status = 'done' AND output_path IS NOT NULL AND drive_file_id IS NULL AND drive_upload_status IN ('local','pending','retry')"
             )
-            # An interrupted stream must not leave a transfer counter or legacy one-time deletion mark behind.
+            # An interrupted stream must not leave a transfer counter behind.
             connection.execute("UPDATE jobs SET drive_download_active = 0")
-            connection.execute("UPDATE jobs SET drive_delete_pending = 0 WHERE drive_file_id IS NOT NULL")
+            # Older releases set drive_delete_pending after the first download.
+            # Clear those legacy marks, but retain explicit user delete requests.
+            connection.execute("UPDATE jobs SET drive_delete_pending = 0 WHERE drive_file_id IS NOT NULL AND drive_delete_requested_at <= 0")
         if recover_interrupted:
             # Only the render worker calls this: an API-only restart must not mutate a live render.
             connection.execute(
@@ -409,7 +412,7 @@ def _drive_cleanup_expired(drive: GoogleDrive) -> None:
     now = time.time()
     with db() as connection:
         rows = connection.execute(
-            """SELECT id, drive_file_id FROM jobs WHERE drive_file_id IS NOT NULL\n               AND drive_download_active = 0\n               AND (drive_delete_pending = 1 OR (expires_at IS NOT NULL AND expires_at <= ?))\n               ORDER BY expires_at ASC LIMIT 20""",
+            """SELECT id, drive_file_id FROM jobs WHERE drive_file_id IS NOT NULL\n               AND drive_download_active = 0\n               AND (drive_delete_requested_at > 0 OR (expires_at IS NOT NULL AND expires_at <= ?))\n               ORDER BY expires_at ASC LIMIT 20""",
             (now,),
         ).fetchall()
     for row in rows:
@@ -422,7 +425,7 @@ def _drive_cleanup_expired(drive: GoogleDrive) -> None:
             continue
         with db() as connection:
             connection.execute(
-                "UPDATE jobs SET drive_file_id = NULL, drive_delete_pending = 0, drive_upload_status = 'expired' WHERE id = ? AND drive_file_id = ?",
+                "UPDATE jobs SET drive_file_id = NULL, drive_delete_pending = 0, drive_delete_requested_at = 0, drive_upload_status = 'expired' WHERE id = ? AND drive_file_id = ?",
                 (job_id, file_id),
             )
             record_job_event(connection, job_id, "drive_deleted", "File sementara di Google Drive dihapus.", "success")
@@ -1353,29 +1356,6 @@ async def update_job_priority(job_id: str, body: PriorityUpdate):
         updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return public_job(updated)
 
-@app.post("/api/queue/clear")
-async def clear_waiting_queue(request: Request):
-    _drive_setup_key(request)
-    now = time.time()
-    cleared_ids: list[str] = []
-    with db() as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        rows = connection.execute(
-            "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at ASC"
-        ).fetchall()
-        for row in rows:
-            job_id = str(row["id"])
-            updated = connection.execute(
-                "UPDATE jobs SET status = 'cancelled', progress = 0, message = 'Dibatalkan oleh admin saat antrean dikosongkan', finished_at = ?, expires_at = ? WHERE id = ? AND status = 'queued'",
-                (now, now + 86400, job_id),
-            )
-            if updated.rowcount:
-                cleared_ids.append(job_id)
-                enqueue_webhook_event(connection, job_id, "finished", now)
-                record_job_event(connection, job_id, "queue_cleared", "Job menunggu dibatalkan oleh admin.", "warning")
-    return {"cleared": len(cleared_ids), "job_ids": cleared_ids, "active_job_untouched": True}
-
-
 @app.delete("/api/jobs/{job_id}")
 async def cancel_job(job_id: str):
     with db() as connection:
@@ -1421,6 +1401,64 @@ def delete_downloaded_job(job_id: str) -> None:
             should_remove_files = True
     if should_remove_files:
         remove_job_files(job_id)
+
+
+@app.delete("/api/jobs/{job_id}/result")
+async def delete_job_result(job_id: str):
+    """Delete exactly one render result and its own Drive file, never a shared folder."""
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            connection.commit()
+            return {"deleted": True, "already_deleted": True, "scope": "job"}
+        if row["status"] in {"queued", "rendering", "cancelling"}:
+            connection.rollback()
+            raise HTTPException(status_code=409, detail="Render yang masih berjalan tidak bisa dihapus sebagai hasil.")
+        if str(row["drive_upload_status"] or "") == "uploading":
+            connection.rollback()
+            raise HTTPException(status_code=409, detail="MP4 masih dipindahkan ke penyimpanan sementara. Coba lagi setelah proses selesai.")
+
+        drive_file_id = str(row["drive_file_id"]) if row["drive_file_id"] else None
+        active_downloads = int(row["drive_download_active"] or 0)
+        output_path = str(row["output_path"]) if row["output_path"] else None
+        if drive_file_id:
+            # Mark only this job's file for deletion; this blocks new downloads.
+            connection.execute(
+                "UPDATE jobs SET drive_delete_pending = 1, drive_delete_requested_at = ? WHERE id = ? AND drive_file_id = ?",
+                (time.time(), job_id, drive_file_id),
+            )
+        else:
+            # Stop the per-job uploader from claiming this local MP4 after this request.
+            connection.execute(
+                "UPDATE jobs SET drive_upload_status = 'deleted', output_path = NULL WHERE id = ? AND drive_file_id IS NULL",
+                (job_id,),
+            )
+        connection.commit()
+
+    if drive_file_id:
+        if active_downloads > 0:
+            return JSONResponse({"deleted": False, "pending": True, "scope": "job"}, status_code=202)
+        try:
+            drive = GoogleDrive()
+            await asyncio.to_thread(drive.delete_file, drive_file_id)
+        except GoogleDriveError:
+            # Leave the per-job delete flag set. The API maintenance loop retries this exact ID.
+            return JSONResponse({"deleted": False, "pending": True, "scope": "job"}, status_code=202)
+        with db() as connection:
+            connection.execute(
+                "UPDATE jobs SET drive_file_id = NULL, drive_delete_pending = 0, drive_delete_requested_at = 0, drive_upload_status = 'deleted', output_path = NULL WHERE id = ? AND drive_file_id = ?",
+                (job_id, drive_file_id),
+            )
+            record_job_event(connection, job_id, "drive_deleted_by_user", "Hasil render ini dihapus dari penyimpanan sementara.", "success")
+
+    if output_path:
+        try:
+            Path(output_path).unlink(missing_ok=True)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not remove a local MP4 after a per-job delete request.")
+    delete_downloaded_job(job_id)
+    return {"deleted": True, "pending": False, "scope": "job"}
 
 
 @app.get("/api/jobs/{job_id}/download")

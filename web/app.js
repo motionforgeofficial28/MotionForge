@@ -65,7 +65,7 @@
       queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Files expire after 24 hours',
       securityNotice: 'External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.',
       footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
-      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingDrive: 'Uploading MP4 to temporary Google Drive storage…', expiredDrive: 'The 24-hour temporary storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded · temporary file cleared',
+      queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingDrive: 'Preparing your MP4 for download…', expiredDrive: 'The 24-hour storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded',
       queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
       emptyCode: 'Add your HTML code first.', badApi: 'Rendering is currently unavailable. Please try again later.',
       uploadFirst: 'Upload an MP3 soundtrack first.', fileTooLarge: 'The MP3 exceeds the 30 MB upload limit.',
@@ -74,7 +74,7 @@
       serverConfigMissing: 'Rendering is currently unavailable. Please try again later.',
       antiBotMissing: 'Anti-bot verification is required. Configure the public and secret Turnstile keys.',
       needTurnstile: 'Complete the anti-bot verification first.', durationRange: 'Duration must be between 1 and 600 seconds.',
-      cancelJob: 'Cancel render', cancelling: 'Cancelling…', cancelled: 'Cancelled',
+      cancelJob: 'Cancel render', deleteResult: 'Delete this result', cancelling: 'Cancelling…', cancelled: 'Cancelled',
       prioritize: '↑ Prioritise', lowerPriority: '↓ Lower priority', priorityNormal: 'Normal', priorityHigh: 'High priority', priorityLow: 'Low priority',
       previewJob: 'Quick Preview', changePriorityError: 'Could not change queue priority.',
       fadeRange: 'Fade durations together cannot exceed the video duration.', frameLimit: 'This FPS and duration combination exceeds the rendering limits.',
@@ -102,7 +102,7 @@
       queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File dihapus setelah 24 jam',
       securityNotice: 'Permintaan jaringan eksternal dari HTML yang dikirim diblokir selama proses render. Sematkan aset langsung di HTML.',
       footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
-      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingDrive: 'Mengunggah MP4 ke penyimpanan sementara Google Drive…', expiredDrive: 'Masa penyimpanan sementara 24 jam sudah berakhir.', failed: 'Render gagal', downloaded: 'Terunduh · file sementara dibersihkan',
+      queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingDrive: 'Menyiapkan MP4 untuk diunduh…', expiredDrive: 'Masa simpan 24 jam telah berakhir.', failed: 'Render gagal', downloaded: 'Terunduh',
       queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
       emptyCode: 'Masukkan kode HTML terlebih dahulu.', badApi: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       uploadFirst: 'Upload soundtrack MP3 terlebih dahulu.', fileTooLarge: 'File MP3 melebihi batas upload 30 MB.',
@@ -111,7 +111,7 @@
       serverConfigMissing: 'Layanan render sedang tidak tersedia. Silakan coba lagi nanti.',
       antiBotMissing: 'Verifikasi anti-bot wajib aktif. Atur public key dan secret key Turnstile.',
       needTurnstile: 'Selesaikan verifikasi anti-bot terlebih dahulu.', durationRange: 'Durasi harus antara 1 sampai 600 detik.',
-      cancelJob: 'Batalkan render', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan',
+      cancelJob: 'Batalkan render', deleteResult: 'Hapus hasil ini', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan',
       prioritize: '↑ Prioritaskan', lowerPriority: '↓ Turunkan prioritas', priorityNormal: 'Normal', priorityHigh: 'Prioritas tinggi', priorityLow: 'Prioritas rendah',
       previewJob: 'Quick Preview', changePriorityError: 'Gagal mengubah prioritas antrean.',
       fadeRange: 'Total durasi fade tidak boleh melebihi durasi video.',
@@ -573,7 +573,7 @@
       let meta = job.message || t('renderWaiting');
       if (job.status === 'queued') meta = t('queuePosition') + ': ' + (job.queue_position || 1);
       if (job.status === 'rendering') meta = Math.round(Number(job.progress) || 0) + '% · ' + (job.message || t('renderProgress'));
-      if (job.status === 'done') meta = job.storage_expired ? t('expiredDrive') : (job.storage_ready === false ? t('uploadingDrive') : (job.storage_backend === 'google_drive' ? (language === 'id' ? 'Tersimpan di Drive · tersedia 24 jam' : 'Stored in Drive · available for 24 hours') : t('mp4Ready')));
+      if (job.status === 'done') meta = job.storage_expired ? t('expiredDrive') : (job.storage_ready === false ? t('uploadingDrive') : (job.storage_backend === 'google_drive' ? (language === 'id' ? 'Tersedia selama 24 jam' : 'Available for 24 hours') : t('mp4Ready')));
 
       const progress = Number(job.progress) || 0;
       const error = job.status === 'failed'
@@ -586,6 +586,10 @@
         ? '<button class="cancel-job-button" type="button" data-cancel-id="' + escapeHtml(job.id) +
           '" aria-label="' + t('cancelJob') + '" title="' + t('cancelJob') + '"' +
           (job.status === 'cancelling' ? ' disabled' : '') + '>×</button>'
+        : '';
+      const deleteResult = ['done', 'failed', 'cancelled'].includes(job.status)
+        ? '<button class="delete-result-button" type="button" data-delete-result-id="' + escapeHtml(job.id) +
+          '" aria-label="' + t('deleteResult') + '" title="' + t('deleteResult') + '">⌫</button>'
         : '';
       const priorityControl = job.status === 'queued'
         ? '<div class="queue-priority-actions">' +
@@ -614,7 +618,7 @@
       return '<div class="job-card" data-job-card-id="' + escapeHtml(job.id) + '">' +
         '<div class="job-card-top"><span class="job-name">' + (job.is_preview ? escapeHtml(t('previewJob')) + ' · ' : '') + 'MotionForge-' + escapeHtml(String(job.id).slice(0, 8)) +
         '.mp4</span><span class="job-card-actions"><span class="job-status ' + statusClass + '">' + escapeHtml(statusText) +
-        '</span>' + cancel + '</span></div>' +
+        '</span>' + cancel + deleteResult + '</span></div>' +
         '<div class="job-meta">' + escapeHtml(meta) + '</div>' + priorityControl + liveTime +
         '<div class="progress-track"><div class="progress-fill" style="width:' +
         Math.max(0, Math.min(100, progress)) + '%"></div></div>' + error + download + '</div>';
@@ -625,6 +629,9 @@
     });
     body.querySelectorAll('[data-cancel-id]').forEach((button) => {
       button.addEventListener('click', () => cancelJob(button.dataset.cancelId, button));
+    });
+    body.querySelectorAll('[data-delete-result-id]').forEach((button) => {
+      button.addEventListener('click', () => deleteJobResult(button.dataset.deleteResultId, button));
     });
     body.querySelectorAll('[data-priority-id]').forEach((button) => {
       button.addEventListener('click', () => updateJobPriority(
@@ -706,6 +713,31 @@
       await pollTrackedJobs();
     } catch (error) {
       showToast(error.message || t('changePriorityError'), true);
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function deleteJobResult(jobId, button = null) {
+    if (!jobId || (button && button.disabled)) return;
+    const prompt = language === 'id'
+      ? 'Hapus hasil render ini? Hanya file untuk render ini yang dihapus; hasil user lain tetap aman.'
+      : 'Delete this render result? Only this job file will be deleted; other users are untouched.';
+    if (!window.confirm(prompt)) return;
+    if (button) button.disabled = true;
+    try {
+      const result = await apiRequest('/api/jobs/' + encodeURIComponent(jobId) + '/result', { method: 'DELETE' });
+      const id = String(jobId);
+      trackedJobIds = trackedJobIds.filter((item) => item !== id);
+      currentJobId = trackedJobIds.length ? trackedJobIds[trackedJobIds.length - 1] : '';
+      cachedJobs = cachedJobs.filter((job) => String(job.id) !== id);
+      persistTrackedJobs();
+      renderQueueCards(cachedJobs);
+      window.dispatchEvent(new CustomEvent('motionforge:job-deleted', { detail: { jobId: id } }));
+      showToast(result?.pending
+        ? (language === 'id' ? 'Penghapusan render ini dijadwalkan. File user lain tidak disentuh.' : 'Deletion for this job is queued. Other users are untouched.')
+        : (language === 'id' ? 'Hasil render ini berhasil dihapus.' : 'This render result was deleted.'));
+    } catch (error) {
+      showToast(error.message || t('deleteResult'), true);
       if (button) button.disabled = false;
     }
   }

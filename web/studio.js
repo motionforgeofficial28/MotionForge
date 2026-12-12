@@ -99,8 +99,12 @@
         : '';
       const logs = '<details class="history-log-details" data-history-logs="' + escapeHtml(item.id) + '"><summary>View event log</summary><div class="history-log-content">' +
         (cachedLogHtml || 'Open to load event log.') + '</div></details>';
+      const canDelete = ['done', 'failed', 'cancelled'].includes(item.status);
+      const deleteButton = canDelete
+        ? '<button type="button" class="history-delete-result" data-delete-history-result="' + escapeHtml(item.id) + '">Hapus</button>'
+        : '';
       return '<article class="history-item">' +
-        '<div class="history-item-head"><strong>' + escapeHtml(title) + '</strong><span class="history-status status-' + state + '">' + state + '</span></div>' +
+        '<div class="history-item-head"><strong>' + escapeHtml(title) + '</strong><span class="history-item-actions"><span class="history-status status-' + state + '">' + state + '</span>' + deleteButton + '</span></div>' +
         '<div class="history-item-meta">' + escapeHtml(spec || 'Render settings unavailable') + '</div>' +
         '<div class="history-item-meta">Submitted: ' + escapeHtml(displayDate(item.created_at)) +
         (item.finished_at ? ' · Finished: ' + escapeHtml(displayDate(item.finished_at)) : '') + '</div>' +
@@ -148,6 +152,37 @@
         }
       });
     });
+
+    host.querySelectorAll('[data-delete-history-result]').forEach((button) => {
+      button.addEventListener('click', () => deleteHistoryResult(button.dataset.deleteHistoryResult, button));
+    });
+  }
+
+  function removeHistoryResults(jobIds) {
+    const ids = new Set(jobIds.map(String));
+    ids.forEach((id) => hiddenHistoryIds.add(id));
+    persistHiddenHistory();
+    historyItems = historyItems.filter((item) => !ids.has(String(item.id)));
+    ids.forEach((id) => logsLoaded.delete(id));
+    persistHistory();
+    renderHistory();
+  }
+
+  async function deleteHistoryResult(jobId, button = null) {
+    if (!jobId || (button && button.disabled)) return;
+    if (!window.confirm('Hapus hasil render ini saja? File render user lain tidak akan disentuh.')) return;
+    if (button) button.disabled = true;
+    try {
+      const result = await motionForge.apiRequest('/api/jobs/' + encodeURIComponent(jobId) + '/result', { method: 'DELETE' });
+      removeHistoryResults([jobId]);
+      motionForge.forgetJobs([jobId]);
+      motionForge.showToast(result?.pending
+        ? 'Penghapusan render ini dijadwalkan.'
+        : 'Hasil render ini berhasil dihapus.');
+    } catch (error) {
+      motionForge.showToast(error.message || 'Gagal menghapus hasil render.', true);
+      if (button) button.disabled = false;
+    }
   }
 
   function saveJobSnapshot(job) {
@@ -194,13 +229,44 @@
     renderHistory();
   });
 
-  $('#clearHistoryBtn')?.addEventListener('click', () => {
-    historyItems.forEach((item) => hiddenHistoryIds.add(item.id));
-    persistHiddenHistory();
-    historyItems = [];
-    logsLoaded.clear();
-    persistHistory();
-    renderHistory();
+  $('#clearMyResultsBtn')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const ids = [...new Set(historyItems
+      .filter((item) => ['done', 'failed', 'cancelled'].includes(item.status))
+      .map((item) => String(item.id)))];
+    if (!ids.length) {
+      motionForge.showToast('Belum ada hasil render selesai di riwayat browser ini.');
+      return;
+    }
+    if (!window.confirm('Hapus semua hasil render selesai yang tercatat di browser ini? Setiap file dihapus berdasarkan ID render masing-masing. Render user lain tidak disentuh dan render aktif tidak dibatalkan.')) return;
+    button.disabled = true;
+    const outcomes = new Array(ids.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, ids.length) }, async () => {
+      while (cursor < ids.length) {
+        const index = cursor++;
+        try {
+          await motionForge.apiRequest('/api/jobs/' + encodeURIComponent(ids[index]) + '/result', { method: 'DELETE' });
+          outcomes[index] = true;
+        } catch (_) {
+          outcomes[index] = false;
+        }
+      }
+    });
+    await Promise.all(workers);
+    const removed = ids.filter((id, index) => outcomes[index]);
+    const failed = ids.length - removed.length;
+    removeHistoryResults(removed);
+    motionForge.forgetJobs(removed);
+    motionForge.showToast(removed.length + ' hasil render milik riwayat browser ini dihapus' +
+      (failed ? '; ' + failed + ' gagal dihapus. Coba lagi.' : '. User lain tidak terpengaruh.') +
+      ' File yang sedang diunduh akan dihapus setelah transfer selesai.');
+    button.disabled = false;
+  });
+
+  window.addEventListener('motionforge:job-deleted', (event) => {
+    const id = String(event.detail?.jobId || '');
+    if (id) removeHistoryResults([id]);
   });
 
   window.addEventListener('motionforge:queue-cleared', (event) => {
@@ -212,95 +278,6 @@
       : item);
     persistHistory();
     renderHistory();
-  });
-
-  const driveKeyInput = $('#driveSetupKey');
-  const driveState = $('#driveStorageState');
-  const driveMessage = $('#driveStorageMessage');
-  function getDriveSetupKey() {
-    return driveKeyInput?.value.trim() || '';
-  }
-  function driveRequest(path, options = {}) {
-    const key = getDriveSetupKey();
-    if (!key) throw new Error('Masukkan GOOGLE_DRIVE_SETUP_KEY terlebih dahulu.');
-    return motionForge.apiRequest(path, {
-      ...options,
-      headers: { ...(options.headers || {}), 'X-MotionForge-Setup-Key': key },
-    });
-  }
-  function setDriveState(label, offline = false) {
-    if (!driveState) return;
-    driveState.textContent = label;
-    driveState.classList.toggle('offline', offline);
-    driveState.classList.toggle('online', !offline);
-  }
-  async function refreshDriveStatus() {
-    if (!getDriveSetupKey()) {
-      driveMessage.textContent = 'Masukkan setup key admin untuk memeriksa status Google Drive.';
-      setDriveState('Belum diperiksa', true);
-      return;
-    }
-    const button = $('#driveCheckBtn');
-    if (button) button.disabled = true;
-    try {
-      const status = await driveRequest('/api/google-drive/status');
-      if (!status.configured) {
-        setDriveState('Credentials belum siap', true);
-        driveMessage.textContent = 'API belum dapat membaca credentials.json. Periksa mount secrets/google-drive di container API.';
-      } else if (!status.connected) {
-        setDriveState('Belum terhubung', true);
-        driveMessage.textContent = 'Credentials terbaca, tetapi OAuth belum terhubung. Klik Connect Google Drive.';
-      } else if (!status.folder_ready) {
-        setDriveState('Folder belum siap', true);
-        driveMessage.textContent = 'OAuth tersambung, tetapi folder Google Drive belum dapat dibuat. Periksa izin Drive API dan log container API.';
-      } else {
-        setDriveState('Google Drive connected');
-        driveMessage.textContent = `Folder siap: ${status.folder_name || 'Temporary Video Render'} · ${status.stored_files || 0} video tersimpan · ${status.pending_uploads || 0} upload menunggu.`;
-      }
-    } catch (error) {
-      setDriveState('Status gagal dibaca', true);
-      driveMessage.textContent = error.message || 'Tidak dapat membaca status Google Drive.';
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-  $('#driveCheckBtn')?.addEventListener('click', refreshDriveStatus);
-  $('#driveConnectBtn')?.addEventListener('click', async () => {
-    const button = $('#driveConnectBtn');
-    if (!getDriveSetupKey()) {
-      motionForge.showToast('Masukkan GOOGLE_DRIVE_SETUP_KEY terlebih dahulu.', true);
-      driveKeyInput?.focus();
-      return;
-    }
-    button.disabled = true;
-    try {
-      const result = await driveRequest('/api/google-drive/connect', { method: 'POST' });
-      if (!result?.authorization_url) throw new Error('URL otorisasi Google tidak diterima.');
-      window.location.assign(result.authorization_url);
-    } catch (error) {
-      motionForge.showToast(error.message || 'Gagal memulai koneksi Google Drive.', true);
-      button.disabled = false;
-    }
-  });
-
-  $('#clearQueueBtn')?.addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    if (!getDriveSetupKey()) {
-      motionForge.showToast('Masukkan setup key admin di panel Google Drive terlebih dahulu.', true);
-      driveKeyInput?.focus();
-      return;
-    }
-    if (!window.confirm('Batalkan semua job yang masih menunggu? Render yang sedang aktif tidak akan dihentikan.')) return;
-    button.disabled = true;
-    try {
-      const result = await driveRequest('/api/queue/clear', { method: 'POST' });
-      motionForge.forgetJobs(result.job_ids || []);
-      motionForge.showToast(`${Number(result.cleared || 0)} job yang menunggu berhasil dibatalkan. Render aktif tetap berjalan.`);
-    } catch (error) {
-      motionForge.showToast(error.message || 'Gagal mengosongkan antrean.', true);
-    } finally {
-      button.disabled = false;
-    }
   });
 
   const presets = {
