@@ -229,6 +229,14 @@
       return;
     }
 
+    const clearProfile = motionForge.isMotionForgeClearDocument(html);
+    if (clearProfile) {
+      motionForge.showToast(language === 'id'
+        ? 'Quick Preview tidak dipakai untuk CodeAnimation agar format 1080×1920 @ 60 FPS tetap utuh. Gunakan Render MP4.'
+        : 'Quick Preview is disabled for CodeAnimation to preserve 1080×1920 at 60 FPS. Use Render MP4.', true);
+      return;
+    }
+
     const token = motionForge.getTurnstileToken();
     if (motionForge.isTurnstileRequired() && !token) {
       motionForge.showToast('Selesaikan verifikasi anti-bot terlebih dahulu.', true);

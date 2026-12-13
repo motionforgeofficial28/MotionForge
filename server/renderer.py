@@ -76,10 +76,10 @@ def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
 # MOTIONFORGE_RENDER_CSP_V1
 _RENDER_CSP_CONTENT = (
     "default-src 'none'; "
-    "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js; "
-    "style-src 'unsafe-inline'; "
+    "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.160.0/; "
+    "style-src 'unsafe-inline' https://fonts.googleapis.com; "
     "img-src data: blob:; "
-    "font-src data: blob:; "
+    "font-src data: blob: https://fonts.gstatic.com; "
     "media-src data: blob:; "
     "connect-src 'none'; "
     "frame-src 'none'; "
@@ -90,6 +90,87 @@ _RENDER_CSP_CONTENT = (
     "base-uri 'none'; "
     "form-action 'none'"
 )
+
+THREE_CDN_PREFIX = "/npm/three@0.160.0/"
+THREE_VENDOR_ROOT = Path(__file__).resolve().parent / "vendor" / "three-0.160.0" / "package"
+_JETBRAINS_LOCAL_CSS = """
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;src:local('JetBrains Mono'),local('JetBrains Mono Regular');}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:600;src:local('JetBrains Mono SemiBold');}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;src:local('JetBrains Mono Bold');}
+@font-face{font-family:'JetBrains Mono';font-style:italic;font-weight:400;src:local('JetBrains Mono Italic');}
+"""
+
+
+def _is_motionforge_clear_document(source_html: str) -> bool:
+    return bool(
+        re.search(r"window\s*\.\s*MF\s*=\s*\(\s*\(\s*\)\s*=>", source_html)
+        and re.search(r"function\s+buildCameraX\s*\(", source_html)
+        and re.search(r"MF\.H\.renderFrame", source_html)
+        and re.search(r"<script\b[^>]*type=[\"']module[\"']", source_html, re.IGNORECASE)
+    )
+
+
+def _motionforge_clear_duration(source_html: str) -> float | None:
+    match = re.search(r"\bconst\s+META\s*=\s*\{[\s\S]{0,2400}?\bdur\s*:\s*(\d+(?:\.\d+)?)", source_html)
+    return float(match.group(1)) if match else None
+
+
+def _prepare_motionforge_clear_document(source_html: str) -> str:
+    """Translate the prompt's six pinned +esm imports to the offline Three.js package."""
+    core_esm = "https://cdn.jsdelivr.net/npm/three@0.160.0/+esm"
+    core_raw = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+    source_html = source_html.replace(core_esm, core_raw)
+    source_html = re.sub(
+        r"https://cdn\.jsdelivr\.net/npm/three@0\.160\.0/(examples/jsm/[^\"'\s]+?)/\+esm",
+        r"https://cdn.jsdelivr.net/npm/three@0.160.0/\1",
+        source_html,
+    )
+    if not re.search(r"<script\s+type=[\"']importmap[\"']", source_html, re.IGNORECASE):
+        import_map = (
+            '<script type="importmap">{"imports":{'
+            '"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",'
+            '"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"'
+            '}}</script>'
+        )
+        head = re.search(r"<head\b[^>]*>", source_html, re.IGNORECASE)
+        if head:
+            source_html = source_html[:head.end()] + import_map + source_html[head.end():]
+        else:
+            source_html = import_map + source_html
+
+    # Browser preview tetap memakai jam normal. Hanya proses render MP4 yang memakai jam virtual ini.
+    clock_script = r"""<script>
+(() => {
+  let virtualNow = 0;
+  let nextHandle = 1;
+  const callbacks = new Map();
+  const now = () => virtualNow;
+  try { Object.defineProperty(Performance.prototype, 'now', { configurable: true, value: now }); }
+  catch (_) { try { Object.defineProperty(performance, 'now', { configurable: true, value: now }); } catch (_) {} }
+  window.requestAnimationFrame = (callback) => {
+    const handle = nextHandle++;
+    callbacks.set(handle, callback);
+    return handle;
+  };
+  window.cancelAnimationFrame = (handle) => callbacks.delete(handle);
+  Object.defineProperty(window, '__motionforgeAdvanceFrame', {
+    configurable: false,
+    value: (milliseconds) => {
+      virtualNow = Number(milliseconds) || 0;
+      const current = Array.from(callbacks.values());
+      callbacks.clear();
+      for (const callback of current) callback(virtualNow);
+      return current.length;
+    }
+  });
+})();
+</script>"""
+    head = re.search(r"<head\b[^>]*>", source_html, re.IGNORECASE)
+    if head:
+        source_html = source_html[:head.end()] + clock_script + source_html[head.end():]
+    else:
+        source_html = clock_script + source_html
+    return source_html
 
 
 def _inject_render_csp(source_html: str) -> str:
@@ -105,7 +186,6 @@ def _inject_render_csp(source_html: str) -> str:
     if doctype:
         return source_html[:doctype.end()] + meta + source_html[doctype.end():]
     return meta + source_html
-
 def render_video(
     *,
     html_path: Path,
@@ -115,6 +195,21 @@ def render_video(
     progress: Callable[[float, str], None],
     cancel_check: Callable[[], None] | None = None,
 ) -> None:
+    source_html = html_path.read_text(encoding="utf-8")
+    motionforge_clear = _is_motionforge_clear_document(source_html)
+    if motionforge_clear:
+        clear_duration = _motionforge_clear_duration(source_html)
+        if clear_duration is None or not (0 < clear_duration <= 600):
+            raise RuntimeError("META.dur pada HTML CodeAnimation tidak valid atau melebihi 600 detik.")
+        settings = dict(settings)
+        settings.update({
+            "orientation": "portrait", "resolution": "1080", "fps": 60,
+            "duration": clear_duration, "use_audio_duration": False,
+            "video_fade_in": 0, "video_fade_out": 0,
+            "audio_fade_in": 0, "audio_fade_out": 0, "audio_volume": 100,
+        })
+        audio_path = None
+        source_html = _prepare_motionforge_clear_document(source_html)
     resolution = str(settings["resolution"])
     width, height = RESOLUTIONS[resolution]
     if settings["orientation"] == "portrait":
@@ -122,7 +217,8 @@ def render_video(
 
     fps = int(settings["fps"])
     duration = float(settings["duration"])
-    frame_count = math.ceil(duration * fps)
+    frame_count = (math.floor(duration * fps + 0.5) + 1) if motionforge_clear else math.ceil(duration * fps)
+    encoded_duration = frame_count / fps if motionforge_clear else duration
     fade_in = float(settings.get("video_fade_in", 0))
     fade_out = float(settings.get("video_fade_out", 0))
     audio_fade_in = float(settings.get("audio_fade_in", 0))
@@ -165,37 +261,39 @@ def render_video(
                 service_workers="block",
             )
 
-            THREE_MODULE_URL = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
-            THREE_MODULE_FILE = Path(__file__).resolve().parent / "vendor" / "three.module.js"
+            from urllib.parse import unquote, urlsplit
+
+            vendor_root = THREE_VENDOR_ROOT.resolve()
 
             def block_network(route):
-                from urllib.parse import urlsplit
                 try:
                     parsed = urlsplit(route.request.url)
                     scheme = (parsed.scheme or "").lower()
                     host = (parsed.hostname or "").lower()
                     path = parsed.path or ""
-                    is_three_module = (
-                        scheme == "https"
-                        and host == "cdn.jsdelivr.net"
-                        and parsed.port in (None, 443)
-                        and parsed.username is None
-                        and parsed.password is None
-                        and path == "/npm/three@0.160.0/build/three.module.js"
-                    )
-                    if is_three_module:
-                        if THREE_MODULE_FILE.is_file():
-                            route.fulfill(
-                                path=str(THREE_MODULE_FILE),
-                                content_type="application/javascript; charset=utf-8",
-                                headers={"Access-Control-Allow-Origin": "*"},
-                            )
-                        else:
-                            route.abort("failed")
-                    elif scheme in {"data", "blob", "about"}:
+                    if scheme in {"data", "blob", "about"}:
                         route.continue_()
-                    else:
-                        route.abort("blockedbyclient")
+                        return
+                    if motionforge_clear and scheme == "https" and host == "cdn.jsdelivr.net" and path.startswith(THREE_CDN_PREFIX):
+                        relative = unquote(path[len(THREE_CDN_PREFIX):])
+                        candidate = (vendor_root / relative).resolve()
+                        if vendor_root not in candidate.parents or not candidate.is_file() or candidate.suffix.lower() != ".js":
+                            route.abort("blockedbyclient")
+                            return
+                        route.fulfill(
+                            path=str(candidate),
+                            content_type="application/javascript; charset=utf-8",
+                            headers={"Access-Control-Allow-Origin": "*"},
+                        )
+                        return
+                    if motionforge_clear and scheme == "https" and host == "fonts.googleapis.com" and path == "/css2" and "JetBrains" in parsed.query:
+                        route.fulfill(
+                            body=_JETBRAINS_LOCAL_CSS,
+                            content_type="text/css; charset=utf-8",
+                            headers={"Access-Control-Allow-Origin": "*"},
+                        )
+                        return
+                    route.abort("blockedbyclient")
                 except Exception:
                     route.abort("blockedbyclient")
 
@@ -210,7 +308,7 @@ def render_video(
                 try { Object.defineProperty(window, 'open', { value: () => null, configurable: false }); } catch (_) {}
                 try { Object.defineProperty(navigator, 'sendBeacon', { value: () => false, configurable: false }); } catch (_) {}
             })();""")
-            source_html = _inject_render_csp(html_path.read_text(encoding="utf-8"))
+            source_html = _inject_render_csp(source_html)
             try:
                 page.set_content(source_html, wait_until="domcontentloaded", timeout=25000)
             except PlaywrightTimeoutError:
@@ -225,19 +323,36 @@ def render_video(
                 body { overflow: hidden !important; }
                 *, *::before, *::after { box-sizing: border-box; }
             """)
-            page.wait_for_timeout(250)
+            if motionforge_clear:
+                try:
+                    page.wait_for_function(
+                        "() => Boolean(window.MF && window.MF.S && window.MF.S.ready && window.MF.S.playing && typeof window.__motionforgeAdvanceFrame === 'function') || Boolean(document.getElementById('mf-err'))",
+                        polling=100,
+                        timeout=60000,
+                    )
+                except PlaywrightTimeoutError as exc:
+                    raise RuntimeError("Persiapan CodeAnimation melebihi 60 detik. Periksa WebGL2, shader, dan font JetBrains Mono.") from exc
+                ready = page.evaluate("() => Boolean(window.MF && window.MF.S && window.MF.S.ready && window.MF.S.playing && typeof window.__motionforgeAdvanceFrame === 'function')")
+                if not ready:
+                    error_text = ""
+                    if page.locator("#mf-err").count():
+                        error_text = page.locator("#mf-err").inner_text(timeout=1000)
+                    raise RuntimeError(error_text or "CodeAnimation gagal menyiapkan WebGL2 atau pustaka Three.js.")
+            else:
+                page.wait_for_timeout(250)
             if cancel_check:
                 cancel_check()
-            try:
-                page.evaluate("""() => {
-                    document.getAnimations({subtree: true}).forEach(animation => {
-                        try { animation.pause(); animation.currentTime = 0; } catch (_) {}
-                    });
-                }""")
-            except Exception:
-                if cancel_check:
-                    cancel_check()
-                raise
+            if not motionforge_clear:
+                try:
+                    page.evaluate("""() => {
+                        document.getAnimations({subtree: true}).forEach(animation => {
+                            try { animation.pause(); animation.currentTime = 0; } catch (_) {}
+                        });
+                    }""")
+                except Exception:
+                    if cancel_check:
+                        cancel_check()
+                    raise
             progress(7, "Browser siap · mengambil frame")
 
             ffmpeg = subprocess.Popen(
@@ -254,11 +369,30 @@ def render_video(
                         cancel_check()
                     timestamp_ms = (frame_index / fps) * 1000.0
                     try:
-                        page.evaluate("""(timestamp) => {
-                            document.getAnimations({subtree: true}).forEach(animation => {
-                                try { animation.currentTime = timestamp; } catch (_) {}
-                            });
-                        }""", timestamp_ms)
+                        if motionforge_clear:
+                            frame_state = page.evaluate("""(timestamp) => {
+                                window.__motionforgeAdvanceFrame(timestamp);
+                                return {
+                                    busy: Boolean(window.MF && window.MF.S && window.MF.S.busy),
+                                    error: Boolean(document.getElementById('mf-err'))
+                                };
+                            }""", (frame_index / fps) * 1000.0 + (0.01 if frame_index else 0.0))
+                            if frame_state.get("error"):
+                                raise RuntimeError(page.locator("#mf-err").inner_text(timeout=1000))
+                            if frame_state.get("busy"):
+                                page.wait_for_function(
+                                    "() => !window.MF || !window.MF.S || !window.MF.S.busy || Boolean(document.getElementById('mf-err'))",
+                                    polling=25,
+                                    timeout=30000,
+                                )
+                                if page.locator("#mf-err").count():
+                                    raise RuntimeError(page.locator("#mf-err").inner_text(timeout=1000))
+                        else:
+                            page.evaluate("""(timestamp) => {
+                                document.getAnimations({subtree: true}).forEach(animation => {
+                                    try { animation.currentTime = timestamp; } catch (_) {}
+                                });
+                            }""", timestamp_ms)
                     except Exception:
                         if cancel_check:
                             cancel_check()
@@ -312,7 +446,7 @@ def render_video(
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-i", str(base_video), "-stream_loop", "-1", "-i", str(audio_path),
                 "-filter_complex", filter_complex,
-                "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
+                "-map", "[v]", "-map", "[a]", "-t", f"{encoded_duration:.3f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-threads", "2", "-movflags", "+faststart",
                 str(output_path),
@@ -324,7 +458,7 @@ def render_video(
             if vf:
                 final_command.extend(["-vf", vf])
             final_command.extend([
-                "-t", f"{duration:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast",
+                "-t", f"{encoded_duration:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast",
                 "-crf", "19", "-pix_fmt", "yuv420p", "-threads", "2", "-movflags", "+faststart",
                 str(output_path),
             ])

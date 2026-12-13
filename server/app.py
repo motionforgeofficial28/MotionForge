@@ -13,6 +13,7 @@ import subprocess
 import time
 import uuid
 import math
+import re
 from collections import defaultdict, deque
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -75,6 +76,21 @@ class RenderSettings(BaseModel):
     audio_volume: int = Field(default=100, ge=0, le=100)
     audio_fade_in: float = Field(default=0, ge=0)
     audio_fade_out: float = Field(default=0, ge=0)
+
+
+
+def _is_motionforge_clear_document(source_html: str) -> bool:
+    return bool(
+        re.search(r"window\s*\.\s*MF\s*=\s*\(\s*\(\s*\)\s*=>", source_html)
+        and re.search(r"function\s+buildCameraX\s*\(", source_html)
+        and re.search(r"MF\.H\.renderFrame", source_html)
+        and re.search(r"<script\b[^>]*type=[\"']module[\"']", source_html, re.IGNORECASE)
+    )
+
+
+def _motionforge_clear_duration(source_html: str) -> float | None:
+    match = re.search(r"\bconst\s+META\s*=\s*\{[\s\S]{0,2400}?\bdur\s*:\s*(\d+(?:\.\d+)?)", source_html)
+    return float(match.group(1)) if match else None
 
 
 class PriorityUpdate(BaseModel):
@@ -1050,6 +1066,23 @@ async def create_job(
         parsed = RenderSettings.model_validate_json(settings)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Pengaturan render tidak valid.") from exc
+    motionforge_clear = _is_motionforge_clear_document(html)
+    if motionforge_clear:
+        if preview_only:
+            raise HTTPException(status_code=422, detail="CodeAnimation menggunakan render penuh 1080×1920 @ 60 FPS; Quick Preview tidak didukung.")
+        clear_duration = _motionforge_clear_duration(html)
+        if clear_duration is None or not (0 < clear_duration <= MAX_DURATION_SECONDS):
+            raise HTTPException(status_code=422, detail="META.dur pada HTML CodeAnimation tidak valid atau melebihi 600 detik.")
+        parsed.orientation = "portrait"
+        parsed.resolution = "1080"
+        parsed.fps = 60
+        parsed.duration = clear_duration
+        parsed.use_audio_duration = False
+        parsed.video_fade_in = 0
+        parsed.video_fade_out = 0
+        parsed.audio_volume = 100
+        parsed.audio_fade_in = 0
+        parsed.audio_fade_out = 0
     if parsed.resolution not in RESOLUTIONS:
         raise HTTPException(status_code=422, detail="Resolusi tidak didukung.")
     if parsed.fps not in FPS_OPTIONS:
@@ -1070,7 +1103,7 @@ async def create_job(
     html_path.write_text(html, encoding="utf-8")
     audio_path: Path | None = None
     try:
-        if soundtrack and soundtrack.filename:
+        if soundtrack and soundtrack.filename and not motionforge_clear:
             if Path(soundtrack.filename).suffix.lower() != ".mp3":
                 raise HTTPException(status_code=415, detail="Soundtrack harus berupa file MP3.")
             audio_path = folder / "soundtrack.mp3"
@@ -1090,6 +1123,8 @@ async def create_job(
             actual_audio_duration = await asyncio.to_thread(ffprobe_duration, audio_path)
             if parsed.use_audio_duration:
                 parsed.duration = actual_audio_duration
+        elif motionforge_clear and soundtrack:
+            await soundtrack.close()
         elif parsed.use_audio_duration:
             raise HTTPException(status_code=422, detail="Upload soundtrack dulu untuk mengikuti durasinya.")
 
