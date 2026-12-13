@@ -247,7 +247,7 @@
 
   function wrappedPreviewDocument(source) {
     // MOTIONFORGE_PREVIEW_CSP_V1: the submitted document stays inside the sandboxed preview.
-    const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'">";
+    const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'\">";
     const headTag = /<head\b[^>]*>/i;
     const htmlTag = /<html\b[^>]*>/i;
     if (headTag.test(source)) source = source.replace(headTag, (match) => match + cspMeta);
