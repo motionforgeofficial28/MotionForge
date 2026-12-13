@@ -89,8 +89,21 @@ def _is_motionforge_clear_document(source_html: str) -> bool:
 
 
 def _motionforge_clear_duration(source_html: str) -> float | None:
-    match = re.search(r"\bconst\s+META\s*=\s*\{[\s\S]{0,2400}?\bdur\s*:\s*(\d+(?:\.\d+)?)", source_html)
-    return float(match.group(1)) if match else None
+    # Accept direct META objects and the locked-lyrics metadata alias.
+    patterns = (
+        r"\bconst\s+META\s*=\s*\{[\s\S]{0,12000}?(?:dur|\"dur\"|'dur')\s*:\s*(\d+(?:\.\d+)?)",
+        r"\bconst\s+LIRIK_TERKUNCI\s*=\s*\[[\s\S]{0,30000}?\bmeta\s*:\s*\{[\s\S]{0,4000}?(?:dur|\"dur\"|'dur')\s*:\s*(\d+(?:\.\d+)?)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, source_html)
+        if match:
+            try:
+                duration = float(match.group(1))
+                if math.isfinite(duration) and 0 < duration <= MAX_DURATION_SECONDS:
+                    return duration
+            except (TypeError, ValueError):
+                pass
+    return None
 
 
 class PriorityUpdate(BaseModel):
@@ -1034,7 +1047,51 @@ async def queue_status():
             status: connection.execute("SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)).fetchone()[0]
             for status in ("queued", "rendering", "cancelling", "done", "failed", "cancelled")
         }
-    return {**counts, "worker_count": 1, "active": counts["rendering"]}
+        queued = connection.execute("SELECT * FROM jobs WHERE status = 'queued'").fetchall()
+        active = connection.execute("SELECT * FROM jobs WHERE status IN ('rendering', 'cancelling') ORDER BY started_at ASC LIMIT 1").fetchone()
+        # Calibrate seconds-per-work-unit from recent successful renders on this server.
+        history = connection.execute(
+            "SELECT settings_json, started_at, finished_at FROM jobs "
+            "WHERE status = 'done' AND started_at IS NOT NULL AND finished_at > started_at "
+            "ORDER BY finished_at DESC LIMIT 30"
+        ).fetchall()
+    rates = []
+    for item in history:
+        try:
+            settings = json.loads(item["settings_json"])
+            resolution = int(settings.get("resolution", 1080))
+            workload = max(1.0, math.ceil(float(settings.get("duration", 10)) * int(settings.get("fps", 30))) * (resolution / 720) ** 2)
+            rates.append((float(item["finished_at"]) - float(item["started_at"])) / workload)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+    fallback_workload = max(1.0, 10 * 30 * (1080 / 720) ** 2)
+    fallback_rate = estimate_render_seconds(json.dumps({"duration": 10, "fps": 30, "resolution": 1080})) / fallback_workload
+    seconds_per_work = sorted(rates)[len(rates) // 2] if rates else fallback_rate
+    def predicted_seconds(job_row):
+        return max(1.0, render_workload(job_row) * seconds_per_work)
+    now = time.time()
+    aged = [item for item in queued if now - float(item["created_at"]) >= 1800]
+    if aged:
+        ordered_aged = sorted(aged, key=lambda item: item["created_at"])
+        aged_ids = {item["id"] for item in aged}
+        ordered = ordered_aged + sorted(
+            [item for item in queued if item["id"] not in aged_ids],
+            key=lambda item: (-(2 if int(item["is_preview"] or 0) else int(item["priority"] or 0)), render_workload(item), item["created_at"]),
+        )
+    else:
+        ordered = sorted(queued, key=lambda item: (-(2 if int(item["is_preview"] or 0) else int(item["priority"] or 0)), render_workload(item), item["created_at"]))
+    queue_seconds = sum(predicted_seconds(item) for item in ordered)
+    if active:
+        total = predicted_seconds(active)
+        progress = max(0.0, min(100.0, float(active["progress"] or 0)))
+        queue_seconds += total * (1.0 - progress / 100.0)
+    return {
+        **counts,
+        "worker_count": 1,
+        "active": counts["rendering"],
+        "estimated_queue_seconds": round(queue_seconds, 1),
+        "estimated_seconds_per_work_unit": round(seconds_per_work, 8),
+    }
 
 
 @app.post("/api/jobs")

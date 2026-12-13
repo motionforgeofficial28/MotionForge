@@ -356,7 +356,15 @@
       /MF\.H\.renderFrame/.test(source) &&
       /<script\b[^>]*type=["']module["']/i.test(source);
     if (!isClear) return null;
-    const match = source.match(/\bconst\s+META\s*=\s*\{[\s\S]{0,2400}?\bdur\s*:\s*(\d+(?:\.\d+)?)/);
+    const patterns = [
+      /\bconst\s+META\s*=\s*\{[\s\S]{0,12000}?(?:dur|"dur"|'dur')\s*:\s*(\d+(?:\.\d+)?)/,
+      /\bconst\s+LIRIK_TERKUNCI\s*=\s*\[[\s\S]{0,30000}?\bmeta\s*:\s*\{[\s\S]{0,4000}?(?:dur|"dur"|'dur')\s*:\s*(\d+(?:\.\d+)?)/,
+    ];
+    let match = null;
+    for (const pattern of patterns) {
+      match = source.match(pattern);
+      if (match) break;
+    }
     return { duration: match ? Number(match[1]) : NaN };
   }
 
@@ -790,11 +798,41 @@
     return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   }
 
+  function estimateCurrentRenderSeconds(secondsPerWorkUnit = null) {
+    const clearProfile = getMotionForgeClearProfile($('#htmlCode').value.trim());
+    const duration = clearProfile ? clearProfile.duration : Math.max(1, Number($('#durationInput').value) || 10);
+    const fps = clearProfile ? 60 : Math.max(15, Math.min(120, Number($('#fpsSelect').value) || 30));
+    const resolution = clearProfile ? 1080 : Number($('#resolutionSelect').value) || 1080;
+    const workload = Math.max(1, Math.ceil(duration * fps) * (resolution / 720) ** 2);
+    if (Number.isFinite(secondsPerWorkUnit) && secondsPerWorkUnit > 0) {
+      return Math.max(1, workload * secondsPerWorkUnit);
+    }
+    return Math.max(15, 8 + workload * 0.10);
+  }
+
+  function renderEstimateLabel(renderSeconds, queueSeconds) {
+    const renderText = formatRenderClock(renderSeconds);
+    const queueText = formatRenderClock(queueSeconds);
+    $('#renderEstimate').textContent = language === 'id' ? `Perkiraan waktu render: ${renderText}` : `Estimated render time: ${renderText}`;
+    $('#queueEstimate').textContent = language === 'id' ? `Perkiraan waktu antrean: ${queueText}` : `Estimated queue time: ${queueText}`;
+  }
+
+  async function updateRenderEstimate(queueData = null) {
+    try {
+      const queue = queueData || (apiBase && !apiBase.includes('REPLACE-WITH') ? await apiRequest('/api/queue') : null);
+      const renderSeconds = estimateCurrentRenderSeconds(Number(queue?.estimated_seconds_per_work_unit));
+      renderEstimateLabel(renderSeconds, Number(queue?.estimated_queue_seconds) || 0);
+    } catch (_) {
+      renderEstimateLabel(estimateCurrentRenderSeconds(), 0);
+    }
+  }
+
   async function refreshQueueCount() {
     if (!apiBase || apiBase.includes('REPLACE-WITH')) return;
     try {
       const queue = await apiRequest('/api/queue');
       $('#queueCount').textContent = String((queue.queued || 0) + (queue.rendering || 0));
+      await updateRenderEstimate(queue);
     } catch (_) { /* Keep the last known queue count visible. */ }
   }
 
@@ -1124,8 +1162,12 @@
     $('#followAudioBtn').classList.remove('selected');
     $('#followAudioBtn').innerHTML = '<span>↗</span><span>' + t('followAudio') + '</span>';
     validateSettings(false);
+    updateRenderEstimate();
   });
-  ['fpsSelect','videoFadeIn','videoFadeOut','audioFadeIn','audioFadeOut'].forEach((id) => $('#' + id).addEventListener('input', () => validateSettings(false)));
+  ['fpsSelect','resolutionSelect','videoFadeIn','videoFadeOut','audioFadeIn','audioFadeOut'].forEach((id) => $('#' + id)?.addEventListener('input', () => {
+    validateSettings(false);
+    updateRenderEstimate();
+  }));
   $('#volumeRange').addEventListener('input', (event) => {
     $('#volumeValue').value = `${event.target.value}%`;
     $('#previewAudio').volume = Number(event.target.value) / 100;
