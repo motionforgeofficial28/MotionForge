@@ -76,7 +76,7 @@ def _video_filters(duration: float, fade_in: float, fade_out: float) -> str:
 # MOTIONFORGE_RENDER_CSP_V1
 _RENDER_CSP_CONTENT = (
     "default-src 'none'; "
-    "script-src 'unsafe-inline'; "
+    "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js; "
     "style-src 'unsafe-inline'; "
     "img-src data: blob:; "
     "font-src data: blob:; "
@@ -145,7 +145,16 @@ def render_video(
     progress(3, "Menyiapkan browser render")
     try:
         with sync_playwright() as playwright:
-            browser_options = {"headless": True, "args": ["--disable-dev-shm-usage"]}
+            browser_options = {
+                "headless": True,
+                "args": [
+                    "--disable-dev-shm-usage",
+                    "--enable-webgl",
+                    "--use-gl=angle",
+                    "--use-angle=swiftshader",
+                    "--enable-unsafe-swiftshader",
+                ],
+            }
             local_chromium = os.getenv("CHROMIUM_EXECUTABLE_PATH", "").strip()
             if local_chromium:
                 browser_options["executable_path"] = local_chromium
@@ -156,12 +165,38 @@ def render_video(
                 service_workers="block",
             )
 
+            THREE_MODULE_URL = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+            THREE_MODULE_FILE = Path(__file__).resolve().parent / "vendor" / "three.module.js"
+
             def block_network(route):
-                url = route.request.url.lower()
-                scheme = url.split(":", 1)[0] if ":" in url else ""
-                if scheme in {"data", "blob", "about"}:
-                    route.continue_()
-                else:
+                from urllib.parse import urlsplit
+                try:
+                    parsed = urlsplit(route.request.url)
+                    scheme = (parsed.scheme or "").lower()
+                    host = (parsed.hostname or "").lower()
+                    path = parsed.path or ""
+                    is_three_module = (
+                        scheme == "https"
+                        and host == "cdn.jsdelivr.net"
+                        and parsed.port in (None, 443)
+                        and parsed.username is None
+                        and parsed.password is None
+                        and path == "/npm/three@0.160.0/build/three.module.js"
+                    )
+                    if is_three_module:
+                        if THREE_MODULE_FILE.is_file():
+                            route.fulfill(
+                                path=str(THREE_MODULE_FILE),
+                                content_type="application/javascript; charset=utf-8",
+                                headers={"Access-Control-Allow-Origin": "*"},
+                            )
+                        else:
+                            route.abort("failed")
+                    elif scheme in {"data", "blob", "about"}:
+                        route.continue_()
+                    else:
+                        route.abort("blockedbyclient")
+                except Exception:
                     route.abort("blockedbyclient")
 
             context.route("**/*", block_network)

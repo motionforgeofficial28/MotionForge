@@ -63,7 +63,7 @@
       videoFade: 'Video fade', fadeAnimation: 'ANIMATION', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimated time adapts to your output settings.', renderQueue: 'Render queue', queueSubtitle: 'Jobs are processed in queue order.',
       queueEmpty: 'No active render jobs.', singleWorker: 'Sequential rendering', autoCleanup: 'Temporary files are automatically deleted after 24 hours', localStorageTitle: 'Temporary file storage', localStorageCopy: 'Your MP4 is available for repeated downloads for 24 hours, then automatically deleted.',
-      securityNotice: 'External network requests from submitted HTML are blocked during rendering. Embed assets directly in your HTML.',
+      securityNotice: 'The pinned Three.js 0.160.0 module is enabled; other external network requests remain blocked.',
       footerNote: 'Made for motion on every screen.', line: 'line', lines: 'lines',
       queued: 'Queued', rendering: 'Rendering', done: 'Ready to download', uploadingLocal: 'Preparing your MP4…', expiredLocal: 'The 24-hour temporary storage period has ended.', failed: 'Render failed', downloaded: 'Downloaded · still available for 24 hours', deleteResult: 'Delete result', deleteConfirm: 'Delete this render result? This cannot be undone.', expiresIn: 'Available for', storageUnavailable: 'This MP4 is no longer available.',
       queuePosition: 'Queue position', renderProgress: 'Render progress', downloadMp4: 'Download MP4',
@@ -100,7 +100,7 @@
       videoFade: 'Fade video', fadeAnimation: 'ANIMASI', fadeIn: 'Fade in', fadeOut: 'Fade out', renderMp4: 'Render MP4',
       renderNote: 'Estimasi waktu disesuaikan dengan pengaturan video.', renderQueue: 'Antrean render', queueSubtitle: 'Job diproses sesuai urutan antrean.',
       queueEmpty: 'Belum ada render aktif.', singleWorker: 'Pemrosesan berurutan', autoCleanup: 'File sementara dihapus otomatis setelah 24 jam', localStorageTitle: 'Penyimpanan file sementara', localStorageCopy: 'MP4 bisa diunduh berulang kali selama 24 jam, lalu dihapus otomatis.',
-      securityNotice: 'Permintaan jaringan eksternal dari HTML yang dikirim diblokir selama proses render. Sematkan aset langsung di HTML.',
+      securityNotice: 'Modul Three.js 0.160.0 diizinkan; permintaan jaringan eksternal lainnya tetap diblokir.',
       footerNote: 'Dibuat untuk motion di setiap layar.', line: 'baris', lines: 'baris',
       queued: 'Dalam antrean', rendering: 'Sedang render', done: 'Siap diunduh', uploadingLocal: 'Menyiapkan MP4…', expiredLocal: 'Masa penyimpanan sementara 24 jam sudah berakhir.', failed: 'Render gagal', downloaded: 'Sudah diunduh · tetap tersedia selama 24 jam', deleteResult: 'Hapus hasil', deleteConfirm: 'Hapus hasil render ini? Tindakan ini tidak bisa dibatalkan.', expiresIn: 'Tersedia selama', storageUnavailable: 'File MP4 ini sudah tidak tersedia.',
       queuePosition: 'Posisi antrean', renderProgress: 'Progres render', downloadMp4: 'Download MP4',
@@ -247,7 +247,7 @@
 
   function wrappedPreviewDocument(source) {
     // MOTIONFORGE_PREVIEW_CSP_V1: the submitted document stays inside the sandboxed preview.
-    const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'\">";
+    const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'">";
     const headTag = /<head\b[^>]*>/i;
     const htmlTag = /<html\b[^>]*>/i;
     if (headTag.test(source)) source = source.replace(headTag, (match) => match + cspMeta);
